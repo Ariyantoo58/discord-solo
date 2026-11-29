@@ -1,0 +1,36 @@
+{
+  "name": "discord-solo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Discord Solo: a single-user companion for one Discord account (connect, live read-only monitor, one-click export, mini lead catcher).",
+  "type": "module",
+  "main": "src/main.js",
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "start": "node src/main.js",
+    "migrate": "node src/db/migrate.js",
+    "owner:set": "node scripts/set-owner.js",
+    "test": "vitest run",
+    "test:unit": "vitest run test/unit",
+    "test:int": "vitest run test/integration",
+    "lint": "biome check src test scripts",
+    "fake-discord": "node test/fake-discord/server.mjs",
+    "web:build": "npm --prefix web run build",
+    "filter:from-jala": "node scripts/seed-lead-filter.js --from-jala --apply",
+    "filter:status": "node scripts/seed-lead-filter.js --status"
+  },
+  "dependencies": {
+    "express": "4.22.2",
+    "patchright": "1.61.1",
+    "pg": "8.20.0",
+    "ws": "8.20.1",
+    "yazl": "3.3.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.4.15",
+    "vitest": "4.1.6",
+    "yauzl": "3.4.0"
+  }
+}

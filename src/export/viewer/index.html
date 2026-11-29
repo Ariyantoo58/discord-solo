@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="id" translate="no">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; font-src 'none'; connect-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types solo-chunk">
+<!--
+  Content-Security-Policy of the offline archive viewer (Discord Solo, format discord-solo-archive/1).
+  The page is opened from disk (file://) with no server. Everything in the archive is attacker-controlled data.
+
+  - default-src 'none': nothing is allowed unless listed below (fonts, frames, workers, manifests, prefetch: none).
+  - script-src / style-src / img-src / media-src 'self': only files from the local archive folder. On a file:// page,
+    Chrome and Firefox let 'self' match file:// URLs without a host. Verified 2026-11-19, page opened from file://:
+    Chromium 149 (headless shell and full build), by test/e2e/viewer-file.e2e.mjs: the 3 static scripts, the
+    data/c chunk scripts injected through Trusted Types, this CSS, PNG / GIF images, a WebM video and a WAV audio
+    all load; an https image is refused. Chromium 157 and Firefox 158: the viewer renders, loads its chunks and
+    searches the whole archive; a minimal probe page with this policy also loaded PNG + WebM and refused https.
+    'self' is used instead of the wider scheme source "file:" on purpose: "file:" would also allow
+    file://<host>/share URLs (SMB on Windows), 'self' does not. If a browser ever stops matching file: URLs with
+    'self', no script runs and the static text below stays visible and says what to do.
+    No 'unsafe-inline' and no 'unsafe-eval': this file contains no inline script or style.
+    http:, https:, data: and blob: are never listed: no remote image, tracking pixel or embed can load, even if the
+    viewer had a bug.
+  - connect-src 'none': no fetch / XHR / WebSocket / beacon at all (the data comes in as <script> chunks).
+  - object-src 'none', frame-src 'none', worker-src 'none': no plugins, frames or workers.
+  - base-uri 'none': an injected <base> cannot redirect the relative data/ and media/ paths.
+  - form-action 'none': no form can submit anywhere (the search forms are handled in script only).
+  - require-trusted-types-for 'script' + trusted-types solo-chunk: in browsers with Trusted Types, string HTML sinks
+    (innerHTML, outerHTML, insertAdjacentHTML, document.write, eval, javascript: URLs) throw, and a <script src> can
+    only be set through the viewer's "solo-chunk" policy, which accepts nothing but data/c/<digits>/<n>.js.
+  Not in a meta CSP (only valid as an HTTP header, and there is no server): frame-ancestors, sandbox, report-to.
+  The referrer and DNS-prefetch metas below keep a clicked or hovered external link from leaking anything, and
+  translate="no" + the notranslate meta keep the archive's text away from browser translation services.
+-->
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="x-dns-prefetch-control" content="off">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex, nofollow">
+<!-- No automatic page translation: a translation service would receive the archive's text. -->
+<meta name="google" content="notranslate">
+<title>Arsip Discord</title>
+<link rel="stylesheet" href="assets/viewer.css">
+<script defer src="data/manifest.js"></script>
+<script defer src="data/users.js"></script>
+<script defer src="assets/viewer.js"></script>
+</head>
+<body>
+<div id="boot-fallback" class="boot-fallback" role="status">
+  <h1>Arsip Discord</h1>
+  <p id="boot-msg">Memuat arsip… Kalau halaman ini tetap seperti ini: ekstrak dulu seluruh isi file ZIP ke sebuah folder (jangan dibuka langsung dari dalam ZIP), lalu buka index.html dari folder itu. JavaScript harus aktif. Kalau masih kosong, buka dengan Chrome, Edge atau Firefox versi terbaru. Viewer ini berjalan offline dan tidak butuh internet.</p>
+  <p>If this page stays like this: extract the whole ZIP into a folder first, then open index.html from that folder with a current Chrome, Edge or Firefox (JavaScript must be enabled; no internet needed).</p>
+</div>
+</body>
+</html>

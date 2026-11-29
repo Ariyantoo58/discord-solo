@@ -1,0 +1,85 @@
+# Discord Solo: its own project, its own DB, its own ports, all bound to 127.0.0.1 on the host.
+# Secrets come from .env next to this file (chmod 600; see .env.example). Nothing here is shared with any other app.
+name: discord-solo
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: discord-solo-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: discord_solo
+      POSTGRES_USER: solo
+      POSTGRES_PASSWORD: ${SOLO_DB_PASSWORD:?set SOLO_DB_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:18611:5432"
+    volumes:
+      - discord-solo-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U solo -d discord_solo"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    image: discord-solo:0.3.0
+    container_name: discord-solo-app
+    # B2: a fixed hostname, so a RECREATED container (new code, a .env change) is the same "computer" for Chrome's
+    # profile lock; and time for node to close Chrome cleanly on a stop (node force-exits after 35 s).
+    hostname: discord-solo
+    stop_grace_period: 45s
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Chrome reports this zone to Discord: match the Indonesian IP. Set BEFORE the first connect (changing it later
+      # changes a live session's fingerprint).
+      TZ: ${SOLO_TZ:-Asia/Jakarta}
+      HOST: 0.0.0.0
+      PORT: 18610
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://127.0.0.1:18610,http://localhost:18610}
+      DATABASE_URL: postgres://solo:${SOLO_DB_PASSWORD}@db:5432/discord_solo
+      DATA_DIR: /data
+      SOLO_SECRET_KEY: ${SOLO_SECRET_KEY:?set SOLO_SECRET_KEY in .env}
+      BROWSER_CHANNEL: chrome
+      BROWSER_HEADLESS: "false"
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+      # The office AI gateway through the SSH tunnel's unix socket (deploy/discord-solo-ai-tunnel.service)
+      AI_SOCKET_PATH: ${AI_SOCKET_PATH:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      # B2: the profile volume below belongs to this one container, so a Chrome lock left by an older container (another
+      # hostname) is stale once no Chrome of ours runs, and may be removed.
+      BROWSER_RECLAIM_FOREIGN_LOCK: "true"
+      # B4: hard caps on calls to the shared office AI gateway (jala's key and quota). 0.3.0: leads AND the owner's
+      # custom AI filters share them (one budget).
+      LEADS_AI_MAX_PER_HOUR: ${LEADS_AI_MAX_PER_HOUR:-30}
+      LEADS_AI_MAX_PER_DAY: ${LEADS_AI_MAX_PER_DAY:-200}
+      # 0.3.0 (R1): every incoming message on the account is stored and shown live (false = DMs + watched channels
+      # only, as 0.2.0). Big servers are switched in the app (Pengaturan -> "Pantau server besar juga", on by default).
+      MONITOR_STORE_ALL: ${MONITOR_STORE_ALL:-true}
+      # Storage guard (store-all never fills the disk silently): below STORAGE_PAUSE_FREE_BYTES free (or above
+      # STORAGE_MAX_DB_BYTES of database) unwatched server messages are not stored; below STORAGE_STOP_FREE_BYTES
+      # nothing new is. Defaults: 10 GiB, 3 GiB, 40 GiB. The Akun page shows the numbers.
+      STORAGE_PAUSE_FREE_BYTES: ${STORAGE_PAUSE_FREE_BYTES:-10737418240}
+      STORAGE_STOP_FREE_BYTES: ${STORAGE_STOP_FREE_BYTES:-3221225472}
+      STORAGE_MAX_DB_BYTES: ${STORAGE_MAX_DB_BYTES:-42949672960}
+    ports:
+      - "127.0.0.1:18610:18610"
+    volumes:
+      - discord-solo-data:/data
+      - ${SOLO_AI_SOCKET_DIR:-./runtime/ai-tunnel}:/run/solo-ai
+    shm_size: "1gb"
+    # Keep this Dell cool: Chrome + Node never take more than 2 cores.
+    cpus: "2.0"
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+volumes:
+  discord-solo-pgdata:
+  discord-solo-data:

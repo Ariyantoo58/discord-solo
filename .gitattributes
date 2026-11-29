@@ -1,0 +1,3 @@
+upstream/** -diff linguist-vendored
+upstream/**/*.json -text
+upstream/**/*.txt -text

@@ -1,0 +1,14 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "files": { "includes": ["src/**/*.js", "scripts/**/*.js", "test/unit/**/*.js", "test/integration/**/*.js", "test/e2e/lib.mjs", "test/e2e/full.e2e.mjs", "test/e2e/engine-smoke.e2e.mjs", "test/ai-stub/**/*.mjs", "!src/export/viewer"] },
+  "formatter": { "enabled": false },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "recommended": true,
+      "style": { "useNodejsImportProtocol": "error" },
+      "suspicious": { "noConsole": "off" },
+      "complexity": { "noForEach": "off" }
+    }
+  }
+}

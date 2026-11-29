@@ -1,0 +1,12 @@
+node_modules/
+web/node_modules/
+web/dist/
+.env
+.env.*
+!.env.example
+data/
+runtime/
+test-results/
+*.log
+coverage/
+web/tsconfig.tsbuildinfo

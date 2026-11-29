@@ -1,0 +1,62 @@
+# TEST ONLY: the real Solo image + compose definition, pointed at a fake Discord + AI stub (the "fakes" container).
+# Always used ON TOP of the app's docker-compose.yml, as its own project with its own volumes, container names and
+# loopback ports, so production (project discord-solo) is never touched:
+#   docker compose -p discord-solo-e2e --project-directory . --env-file test/docker/e2e.env \
+#     -f docker-compose.yml -f test/docker/compose.test.yml up -d --no-build
+# Every value that could reach the real world is overridden here: no real AI key, no AI tunnel socket, Discord = the
+# fake (SOLO_TEST_MODE=1 is required for that by src/config.js).
+services:
+  db:
+    container_name: discord-solo-e2e-db
+    ports: !reset []
+    cpus: "1.0"
+
+  fakes:
+    image: node:22-bookworm-slim
+    container_name: discord-solo-e2e-fakes
+    user: "1000:1000"
+    working_dir: /fakes
+    command: ["node", "test/docker/fakes.mjs"]
+    environment:
+      FAKE_CAPTCHA: ${FAKE_CAPTCHA:-off}
+      FAKE_LOGIN_LANDING: ${FAKE_LOGIN_LANDING:-}
+      FAKE_HEARTBEAT_MS: ${FAKE_HEARTBEAT_MS:-41250}
+    volumes:
+      - ./test:/fakes/test:ro
+      - ./node_modules:/fakes/node_modules:ro
+    ports:
+      - "127.0.0.1:18759:18719"
+      - "127.0.0.1:18762:18722"
+    cpus: "1.0"
+
+  app:
+    image: ${SOLO_TEST_IMAGE:?set SOLO_TEST_IMAGE (e.g. discord-solo:fix-test)}
+    pull_policy: never
+    container_name: discord-solo-e2e-app
+    depends_on:
+      fakes:
+        condition: service_started
+    ports: !override
+      - "127.0.0.1:18750:18610"
+    environment:
+      PUBLIC_ORIGIN: http://127.0.0.1:18750,http://localhost:18750
+      SOLO_TEST_MODE: "1"
+      DISCORD_ORIGIN: http://fakes:18720
+      DISCORD_GATEWAY_HOSTS: fakes:18720
+      DISCORD_CDN_HOSTS: fakes:18720
+      DISCORD_CDN_ALLOW_HTTP: "true"
+      DISCORD_ALLOW_PRIVATE_HOSTS: "true"
+      AI_BASE_URL: http://fakes:18721
+      AI_API_KEY: stub-key-not-secret
+      AI_SOCKET_PATH: ""
+      READER_MIN_INTERVAL_MS: "60"
+      READER_JITTER_MS: "20"
+      READER_PAUSE_EVERY: "0"
+      EXPORT_MIN_FREE_BYTES: "0"
+      MEDIA_MAX_BYTES: "5242880"
+      LEADS_AI_MAX_PER_HOUR: ${LEADS_AI_MAX_PER_HOUR:-2}
+      LEADS_AI_MAX_PER_DAY: ${LEADS_AI_MAX_PER_DAY:-50}
+      DISCORD_LOGIN_TIMEOUT_MS: "180000"
+      LOG_LEVEL: info
+    volumes:
+      - ./runtime/e2e-empty-ai:/run/solo-ai

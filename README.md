@@ -1,0 +1,110 @@
+# Discord Solo
+
+A single-user companion for ONE Discord account: connect it (live "Login ulang" in the browser), watch EVERY incoming
+message live (read-only: DMs, group DMs, every server channel, threads, forum posts), export everything in one click
+("Export semua": offline HTML archive + raw JSON + media, the DM list = the Direct Messages panel), and AI on chosen
+channels and DMs (THE lead filter, plus the owner's own AI filters). Architecture:
+`/home/diaz/Documents/diary/deploys/discord-solo-2026-11/ARCH.md` (0.3.0: section 13). Deploy notes:
+`DEPLOY-0.3.0.md` in the same folder. Engine provenance: `UPSTREAM.md`. Archive format: `src/export/FORMAT.md`.
+
+## Run (Docker, this machine)
+```
+cp .env.example .env && chmod 600 .env        # fill SOLO_DB_PASSWORD, SOLO_SECRET_KEY (openssl rand -hex 32), AI_*
+docker compose up -d db
+docker compose build app
+docker compose run --rm -it app node scripts/set-owner.js      # the ONE owner login
+docker compose up -d app                                       # http://127.0.0.1:18610
+```
+Then: log in, Akun -> "Hubungkan akun Discord" (login inside the live screen), Live (everything arrives here; "Pilih yang
+dipantau" for leads / AI filters), Export -> "Export semua".
+
+## Opening the UI (it holds a Discord session: no LAN / public door)
+The app answers only at its own address. Any other address (another port, the Dell's LAN IP, a hostname) gets a page
+that says how to open it, never the app.
+- On the Dell: http://127.0.0.1:18610 (or http://localhost:18610).
+- From another computer (e.g. the Mac), an SSH tunnel with the SAME port on both ends, then http://localhost:18610:
+  ```
+  ssh -N -L 18610:127.0.0.1:18610 <dell>
+  ```
+  The port is part of the checked address: `-L 9000:127.0.0.1:18610` shows the help page instead of the app. Tested
+  with a real OpenSSH client + server on loopback: `node test/e2e/tunnel.e2e.mjs`.
+
+## Stopping / redeploying (safe with an account connected)
+`docker compose stop | down | restart | up -d --force-recreate` all close Chrome cleanly (tini -> docker/entrypoint.sh
+execs node, which closes Chrome on SIGTERM; `stop_grace_period: 40s`), and the container keeps the hostname
+`discord-solo`, so the Discord session survives a recreate. A lock left by a crash is removed at the next start, only
+when no Chrome of ours runs. "Stop" in the UI is remembered across restarts.
+
+## Live monitoring (0.3.0)
+- Every incoming message is stored and shown live (`MONITOR_STORE_ALL=true`, the compose default; false = DMs + watched
+  channels only, as 0.2.0). The Live page filters by server / channel / DMs / "Dipantau saja".
+- Big servers (more than 75,000 members, or any server Discord announces with a passive update) stream only to a session
+  that opened them: with "Pantau server besar juga" (Pengaturan, on by default) Solo opens every one in its Discord tab
+  like a person (first 8-20 s after a fresh session, then 8-25 s apart, at most `BIG_SERVER_MAX_OPENS_PER_HOUR` = 30 per
+  rolling hour) and goes back to the Direct Messages home right after Discord's client subscribed it. Off = only big
+  servers with a watched channel. The opened channel may show as read on the owner's other devices for that moment
+  (DEPLOY-0.3.0.md, "Read marking").
+- Catch-up after a disconnect: every stored channel that got messages meanwhile (DMs first, then watched channels, then
+  the rest), read newest-first like the client (50 per page), to its end, inside the read caps (below). Channels Solo
+  first hears of later (a thread found by a live reply, a forum scan, a thread sync, a server back from an outage, a
+  big server's channels between Discord's last passive update and the subscription) are caught up too. Reads for
+  unwatched server channels stop at `CATCHUP_LOW_SHARE_PERCENT` (60) % of the monitor's share, so DMs and watched
+  channels always have room.
+- Storage guard: below `STORAGE_PAUSE_FREE_BYTES` (10 GiB) free, or above `STORAGE_MAX_DB_BYTES` (40 GiB) of database,
+  unwatched server messages are not stored (still shown live) and not caught up (their gaps wait); below
+  `STORAGE_STOP_FREE_BYTES` (3 GiB) nothing new is stored or caught up. Nothing waiting is lost: it is read once there
+  is room again. The Akun page shows the numbers.
+
+## AI limits (shared office AI): leads + custom AI filters
+Leads are judged only for channels / DMs ticked "leads" in the watch picker (off by default), custom AI filters only on
+the channels / DMs they are assigned to, both only for posts made after the tick, and together at most
+`LEADS_AI_MAX_PER_HOUR` (default 30) / `LEADS_AI_MAX_PER_DAY` (default 200) AI calls; after a gateway error every call
+pauses (1 min doubling to 30 min); a gateway outage never turns leads into "Gagal" (only a post that keeps failing while
+other posts pass is given up after 5 gateway errors). Set both caps to 0 to switch the AI off.
+
+## Export and read limits (account safety)
+"Export semua" exports everything behind one confirm that shows the estimate (reads, files, duration). The custom export
+still defaults to DMs of the last 30 days; full history / all servers / more than 90 days need an explicit confirm.
+Message requests and spam requests are only exported with the opt-in. Discord reads (export + the live monitor's
+catch-up and thread lookups) are capped together at `READER_EXPORT_MAX_PER_HOUR` (default 1000) /
+`READER_EXPORT_MAX_PER_DAY` (default 8000): the export stops `READER_MONITOR_RESERVE_PER_HOUR` / `_PER_DAY` (100 / 800)
+short of them, the monitor takes at most `READER_MONITOR_MAX_PER_HOUR` / `_PER_DAY` (500 / 4000). When a cap is reached
+the export pauses and continues by itself. Any sign that Discord refuses the account (40001 / 40002 / 40003, a captcha
+demand, a Cloudflare block page, 5 refusals in a row) stops every read until the owner checks the account and clicks
+"Sudah saya cek, lanjutkan pembacaan" on Akun. Still open (FIXLIST S13 / B6 follow-up): the export pages oldest-first,
+100 per call (the catch-up pages newest-first, 50, like the client).
+
+## AI (lead filter) through the office gateway
+```
+cp deploy/discord-solo-ai-tunnel.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+systemctl --user enable --now discord-solo-ai-tunnel          # ssh -L <unix socket>:127.0.0.1:5001 jala
+docker compose exec app node scripts/ai-canary.js             # one synthetic call, nothing stored
+npm run filter:from-jala                                      # copy jala's live lead filter (read-only) into Solo
+```
+
+## Run (dev, host)
+```
+docker compose up -d db
+npm install && npm --prefix web install && npm --prefix web run build
+set -a; . ./.env; set +a; export DATABASE_URL=postgres://solo:$SOLO_DB_PASSWORD@127.0.0.1:18611/discord_solo
+node scripts/set-owner.js && node src/main.js
+```
+
+## Tests (never touch a real Discord, never the office AI gateway)
+On this Dell run each heavy one as `flock /home/diaz/.cache/claude-heavy.lock nice -n 15 <command>` (one at a time).
+The integration and E2E tests use the compose Postgres (127.0.0.1:18611, their own databases); `SOLO_TEST_PG=postgres://
+user:pw@host:port` points them at a throwaway Postgres instead (it needs a database `discord_solo` to connect to).
+```
+npx vitest run                                  # unit + integration (real Postgres, database discord_solo_test)
+node test/fake-discord/selfcheck.mjs            # the fake Discord itself
+SOLO_TEST_MODE=1 DISCORD_ORIGIN=http://127.0.0.1:18640 DISCORD_GATEWAY_HOSTS=127.0.0.1:18640 \
+  node test/e2e/engine-smoke.e2e.mjs            # the engine alone in a real Chrome
+node test/e2e/viewer-file.e2e.mjs               # the offline archive viewer from file://
+node test/e2e/full.e2e.mjs                      # the whole app in a real browser against the fake Discord
+node test/e2e/blockers-engine.e2e.mjs [--long]  # login landings (Quests, 2FA, captcha, wrong account) + outages
+node test/e2e/tunnel.e2e.mjs                    # access through a real SSH tunnel (user-level sshd on loopback)
+# The real image + compose file against fake Discord / AI containers (test project discord-solo-e2e only):
+docker build -t discord-solo:fix-test .
+E2E_HOLDS_HEAT_LOCK=1 node test/docker/b2-recreate.e2e.mjs --image discord-solo:fix-test   # stop / recreate with Chrome running
+E2E_HOLDS_HEAT_LOCK=1 node test/docker/firstday.e2e.mjs --image discord-solo:fix-test      # the owner's first day, B1-B6
+```

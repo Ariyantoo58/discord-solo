@@ -1,0 +1,11 @@
+node_modules
+web/node_modules
+web/dist
+upstream
+test
+runtime
+data
+.env
+.env.*
+.git
+*.log
