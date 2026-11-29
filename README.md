@@ -7,6 +7,8 @@ channels and DMs (THE lead filter, plus the owner's own AI filters). Architectur
 `/home/diaz/Documents/diary/deploys/discord-solo-2026-11/ARCH.md` (0.3.0: section 13). Deploy notes:
 `DEPLOY-0.3.0.md` in the same folder. Engine provenance: `UPSTREAM.md`. Archive format: `src/export/FORMAT.md`.
 
+For local setup with a visible Chrome window, follow the [agent setup guide](AGENTS.md).
+
 ## Run (Docker, this machine)
 ```
 cp .env.example .env && chmod 600 .env        # fill SOLO_DB_PASSWORD, SOLO_SECRET_KEY (openssl rand -hex 32), AI_*
