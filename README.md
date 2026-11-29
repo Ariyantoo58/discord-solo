@@ -63,16 +63,27 @@ pauses (1 min doubling to 30 min); a gateway outage never turns leads into "Gaga
 other posts pass is given up after 5 gateway errors). Set both caps to 0 to switch the AI off.
 
 ## Export and read limits (account safety)
-"Export semua" exports everything behind one confirm that shows the estimate (reads, files, duration). The custom export
-still defaults to DMs of the last 30 days; full history / all servers / more than 90 days need an explicit confirm.
+"Export semua" exports everything behind one confirm that shows the estimate (reads, files, duration). The dashboard
+preselects the last seven days of DMs. “Pesan terbaru” captures the first batch, with up to 50 messages per conversation.
+Unscoped API requests use that first-batch mode. Server exports in that mode use known channels and threads.
+Server exports include text, announcement, forum, and media channels and their threads.
+Full history / all servers / more than 90 days need an explicit confirm.
 Message requests and spam requests are only exported with the opt-in. Discord reads (export + the live monitor's
 catch-up and thread lookups) are capped together at `READER_EXPORT_MAX_PER_HOUR` (default 1000) /
 `READER_EXPORT_MAX_PER_DAY` (default 8000): the export stops `READER_MONITOR_RESERVE_PER_HOUR` / `_PER_DAY` (100 / 800)
 short of them, the monitor takes at most `READER_MONITOR_MAX_PER_HOUR` / `_PER_DAY` (500 / 4000). When a cap is reached
 the export pauses and continues by itself. Any sign that Discord refuses the account (40001 / 40002 / 40003, a captcha
 demand, a Cloudflare block page, 5 refusals in a row) stops every read until the owner checks the account and clicks
-"Sudah saya cek, lanjutkan pembacaan" on Akun. Still open (FIXLIST S13 / B6 follow-up): the export pages oldest-first,
-100 per call (the catch-up pages newest-first, 50, like the client).
+"Sudah saya cek, lanjutkan pembacaan" on Akun. The export uses one Discord Web tab. For DMs it opens the Direct Messages
+view and selects conversations through the sidebar, scrolling the list when needed. If the link is unavailable, it opens
+the DM URL. Within a server, Export clicks channel links or categories that are already rendered in the sidebar.
+If a channel link is missing, Export uses Discord's channel search to select it.
+For threads, including forum and media posts, Export clicks an available link in the current server. If a thread needs a direct
+GET, Export opens the target server first and reuses that view for subsequent threads. The shared reader reads up to 50 messages
+per page and follows the saved cursor in history modes. Export waits a random 2–5 seconds between conversations.
+The shared reader pauses for a random 1–2 minutes after every 20 reads, including reads for live catch-up.
+In history modes, Export reads from newest to oldest and saves checkpoints as messages arrive. Opening conversations in Discord Web
+can update their read state. If a conversation's history cannot be completed, use "Lanjutkan" to finish it before downloading.
 
 ## AI (lead filter) through the office gateway
 ```
@@ -99,6 +110,7 @@ npx vitest run                                  # unit + integration (real Postg
 node test/fake-discord/selfcheck.mjs            # the fake Discord itself
 SOLO_TEST_MODE=1 DISCORD_ORIGIN=http://127.0.0.1:18640 DISCORD_GATEWAY_HOSTS=127.0.0.1:18640 \
   node test/e2e/engine-smoke.e2e.mjs            # the engine alone in a real Chrome
+node test/e2e/export-history.e2e.mjs          # browser pagination, restart, and the resulting ZIP
 node test/e2e/viewer-file.e2e.mjs               # the offline archive viewer from file://
 node test/e2e/full.e2e.mjs                      # the whole app in a real browser against the fake Discord
 node test/e2e/blockers-engine.e2e.mjs [--long]  # login landings (Quests, 2FA, captcha, wrong account) + outages

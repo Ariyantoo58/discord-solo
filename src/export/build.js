@@ -12,7 +12,7 @@ import { q } from "../db/pool.js";
 import log from "../log.js";
 import { avatarUrl, guildIconUrl, mediaRelPath, mediaUrlKey } from "../media/media.js";
 import { compactMessage } from "./archive-format.js";
-import { idWindow } from "./harvest.js";
+import { FIRST_BATCH_LIMIT, firstBatchMediaKeys, idWindow } from "./harvest.js";
 
 const blog = log.child("[export-build]");
 const VIEWER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "viewer");
@@ -44,16 +44,16 @@ function checkDisk(minFree) {
   if (free < minFree) throw Object.assign(new Error("disk_full"), { code: "disk_full", free });
 }
 
-async function loadMedia(channelIds) {
+async function loadMedia(channelIds, urlKeys) {
   const media = new Map();
   const files = new Map(); // relPath -> absPath
   let lastId = 0;
   for (;;) {
     const { rows } = await q(
       `SELECT id, url_key, kind, status, sha256, ext FROM media
-        WHERE id > $1 AND (channel_id = ANY($2::bigint[]) OR kind IN ('avatar', 'icon', 'emoji', 'sticker'))
+        WHERE id > $1 AND ${urlKeys ? "url_key = ANY($2::text[])" : "(channel_id = ANY($2::bigint[]) OR kind IN ('avatar', 'icon', 'emoji', 'sticker'))"}
         ORDER BY id LIMIT 5000`,
-      [lastId, channelIds]
+      [lastId, urlKeys ?? channelIds]
     );
     if (!rows.length) break;
     for (const r of rows) {
@@ -78,12 +78,13 @@ async function loadMedia(channelIds) {
 }
 
 /** Lazily stream rows of one channel in id order (keyset paging), bounded by [after, maxId]. */
-async function* scanChannel(channelId, after, maxId) {
+async function* scanChannel(channelId, after, maxId, messageIds) {
   let last = after;
   for (;;) {
     const { rows } = await q(
-      `SELECT id::text, raw, deleted_at FROM message WHERE channel_id = $1 AND id > $2 AND id <= $3 ORDER BY id LIMIT $4`,
-      [channelId, last, maxId, SCAN_BATCH]
+      `SELECT id::text, raw, deleted_at FROM message WHERE channel_id = $1 AND id > $2 AND id <= $3
+         AND ($5::bigint[] IS NULL OR id = ANY($5::bigint[])) ORDER BY id LIMIT $4`,
+      [channelId, last, maxId, SCAN_BATCH, messageIds]
     );
     if (!rows.length) return;
     for (const r of rows) yield r;
@@ -95,6 +96,7 @@ async function* scanChannel(channelId, after, maxId) {
 export async function buildArchive(job, { progress, signal }) {
   checkDisk(config.exporter.minFreeBytes);
   const opts = job.options;
+  const firstBatchOnly = opts.scope === "latest";
   const includeMedia = opts.includeMedia !== false;
   const pageSize = config.exporter.pageSize;
   const { after, upper } = idWindow(opts);
@@ -104,26 +106,30 @@ export async function buildArchive(job, { progress, signal }) {
   const { rows: cursors } = await q(
     `SELECT ec.channel_id::text AS id, ec.state, ec.error, c.kind, c.type, c.name, c.topic, c.position, c.nsfw,
             c.guild_id::text AS guild_id, c.parent_id::text AS parent_id, c.recipient_ids, c.thread_meta, c.raw,
-            c.message_request, c.spam
+            c.message_request, c.spam, ec.message_ids
        FROM export_cursor ec JOIN channel c ON c.id = ec.channel_id WHERE ec.job_id = $1 ORDER BY ec.ord`,
     [job.id]
   );
   const channelIds = cursors.map((c) => c.id);
+  const messageIds = firstBatchOnly ? cursors.flatMap((c) => c.message_ids || []) : null;
 
   // Per-channel counts and bounds, frozen now (the realtime ingest may add messages while we build).
   const { rows: stats } = await q(
     `SELECT channel_id::text AS id, count(*)::int AS n, max(id)::text AS max_id, min(created_at) AS first, max(created_at) AS last
-       FROM message WHERE channel_id = ANY($1::bigint[]) AND id > $2 ${upper ? "AND id < $3" : ""} GROUP BY channel_id`,
-    upper ? [channelIds, after, upper] : [channelIds, after]
+       FROM message WHERE channel_id = ANY($1::bigint[]) AND id > $2 AND ($3::bigint IS NULL OR id < $3)
+         AND ($4::bigint[] IS NULL OR id = ANY($4::bigint[])) GROUP BY channel_id`,
+    [channelIds, after, upper, messageIds]
   );
   const statById = new Map(stats.map((s) => [s.id, s]));
 
-  const { media, files } = includeMedia ? await loadMedia(channelIds) : { media: new Map(), files: new Map() };
+  const urlKeys = includeMedia && firstBatchOnly ? await firstBatchMediaKeys(messageIds) : null;
+  const { media, files } = includeMedia ? await loadMedia(channelIds, urlKeys) : { media: new Map(), files: new Map() };
   const mediaPath = (url) => (url ? media.get(mediaUrlKey(url))?.path || null : null);
 
   // Users: authors in scope, DM recipients, friends, the account.
   const { rows: userRows } = await q(
-    `WITH scoped AS (SELECT raw, author_id FROM message WHERE channel_id = ANY($1::bigint[])),
+    `WITH scoped AS (SELECT raw, author_id FROM message WHERE channel_id = ANY($1::bigint[])
+                       AND ($3::bigint[] IS NULL OR id = ANY($3::bigint[]))),
           ids AS (
             SELECT author_id AS id FROM scoped WHERE author_id IS NOT NULL
             UNION SELECT (m->>'id')::bigint FROM scoped, jsonb_array_elements(scoped.raw->'mentions') AS m
@@ -134,7 +140,7 @@ export async function buildArchive(job, { progress, signal }) {
             UNION SELECT user_id FROM relationship
             UNION SELECT $2::bigint)
      SELECT u.id::text, u.username, u.global_name, u.avatar, u.bot, u.raw FROM discord_user u JOIN ids ON ids.id = u.id`,
-    [channelIds, acc.id || "0"]
+    [channelIds, acc.id || "0", messageIds]
   );
   const users = {};
   for (const u of userRows) {
@@ -242,7 +248,8 @@ export async function buildArchive(job, { progress, signal }) {
     generatedAt: new Date().toISOString(),
     account: { id: acc.id || null, username: acc.username || null, globalName: acc.global_name || null, avatar: mediaPath(avatarUrl(acc.id, acc.avatar)) },
     options: {
-      scope: opts.from || opts.to ? "range" : "all",
+      scope: firstBatchOnly ? "latest" : opts.from || opts.to ? "range" : "all",
+      ...(firstBatchOnly ? { messageLimit: FIRST_BATCH_LIMIT } : {}),
       from: opts.from || null,
       to: opts.to || null,
       includeMedia,
@@ -325,7 +332,8 @@ export async function buildArchive(job, { progress, signal }) {
     const s = statById.get(c.id);
     if (!s?.n) continue;
     const pages = Math.ceil(s.n / pageSize);
-    const iterator = scanChannel(c.id, after, s.max_id);
+    const batchIds = firstBatchOnly ? c.message_ids || [] : null;
+    const iterator = scanChannel(c.id, after, s.max_id, batchIds);
     for (let n = 1; n <= pages; n += 1) {
       const pageNo = n;
       zip.addReadStreamLazy(`data/c/${c.id}/${pageNo}.js`, { compress: true }, (cb) => {
@@ -346,7 +354,7 @@ export async function buildArchive(job, { progress, signal }) {
     }
     zip.addReadStreamLazy(`json/messages/${c.id}.jsonl`, { compress: true }, (cb) => {
       const gen = async function* () {
-        for await (const row of scanChannel(c.id, after, s.max_id)) {
+        for await (const row of scanChannel(c.id, after, s.max_id, batchIds)) {
           const raw = row.raw;
           const local = {};
           for (const url of urlsOf(raw)) {

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, errorText } from "../api";
+import { EmptyState, Icon, SectionHeading } from "../components/Ui";
 import { bytes, clock, duration, fmtTime, num } from "../format";
 import type { ExportEstimate, ExportJob, Status, Structure } from "../types";
 import { socket } from "../ws";
@@ -29,6 +30,7 @@ const ERROR_TEXT: Record<string, string> = {
 	discord_not_connected: "Discord tidak tersambung (login ulang lalu jalankan lagi).",
 	disk_full: "Ruang disk server kurang.",
 	unauthorized: "Sesi Discord habis. Login ulang di tab Akun, lalu klik Lanjutkan.",
+	history_incomplete: "Riwayat beberapa percakapan belum lengkap. Klik Lanjutkan untuk mencoba lagi.",
 	account_restricted: "Discord menolak akses akun, export dihentikan supaya akun tidak makin dicurigai.",
 	captcha_required: "Discord minta captcha, export dihentikan.",
 	ip_rate_limited: "Alamat internet server ini diblokir sementara oleh Discord / Cloudflare, export dihentikan.",
@@ -38,6 +40,14 @@ const ERROR_TEXT: Record<string, string> = {
 // confirms the export explicitly (the server asks the same above 1000 calls / 90 days).
 const CONFIRM_ABOVE_CALLS = 300;
 const CONFIRM_ABOVE_DAYS = 90;
+const dateLabel = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium" });
+
+const SCOPES = [
+	{ id: "latest", name: "Pesan terbaru", detail: "Satu batch awal, maksimal 50 pesan per percakapan." },
+	{ id: "recent", name: "Beberapa hari terakhir", detail: "Tentukan berapa hari ke belakang." },
+	{ id: "range", name: "Rentang tanggal", detail: "Pilih tanggal mulai atau akhir." },
+	{ id: "all", name: "Semua riwayat", detail: "Ambil riwayat lengkap dari sumber pilihan." },
+] as const;
 
 function percent(job: ExportJob) {
 	const p = job.progress || {};
@@ -54,7 +64,9 @@ function percent(job: ExportJob) {
 function describeOptions(o: ExportJob["options"]) {
 	if (o.preset === "everything") return `Export semua${o.includeRequests ? " (termasuk permintaan pesan & spam)" : ""}${o.includeMedia === false ? " · tanpa media" : ""}`;
 	const range =
-		o.scope === "all"
+		o.scope === "latest"
+			? "batch awal, maks. 50 pesan per percakapan"
+			: o.scope === "all"
 			? "semua riwayat"
 			: o.scope === "recent" || (o.days && !o.to)
 				? `${o.days || "?"} hari terakhir`
@@ -78,41 +90,49 @@ function EstimateText({ estimate }: { estimate: ExportEstimate }) {
 	const likelyMs = estimate.duration?.likelyMs ?? estimate.minMinutes * 60_000;
 	const minMs = estimate.duration?.minMs ?? likelyMs;
 	return (
-		<>
-			<p data-testid="estimate-calls">
-				Perkiraan: sekitar <span className="strong">{num(calls?.likely ?? estimate.minCalls)}</span> permintaan baca ke Discord (paling sedikit{" "}
-				{num(calls?.min ?? estimate.minCalls)}), untuk {num(estimate.channels)} channel / DM / thread
-				{estimate.servers ? ` di ${num(estimate.servers)} server` : ""}
-				{estimate.dms ? ` (termasuk ${num(estimate.dms)} DM)` : ""}.
-				{estimate.messages
-					? unknown
-						? ` Pesan yang sudah diketahui: ${num(estimate.messages.likely)}; isi ${num(unknown)} channel lainnya belum diketahui.`
-						: ` Kira-kira ${num(estimate.messages.likely)} pesan.`
-					: ""}
+		<div className="estimate">
+			<div className="estimate-grid">
+				<div data-testid="estimate-calls">
+					<strong>≈ {num(calls?.likely ?? estimate.minCalls)}</strong>
+					<span>permintaan baca ke Discord</span>
+					<small>Minimal {num(calls?.min ?? estimate.minCalls)}</small>
+				</div>
+				<div data-testid="estimate-duration">
+					<strong>≈ {duration(likelyMs)}</strong>
+					<span>perkiraan waktu</span>
+					{minMs < likelyMs && <small>Minimal {duration(minMs)}</small>}
+					{caps && <small>Batas {num(caps.perHour)} per jam · {num(caps.perDay)} per hari</small>}
+				</div>
+			</div>
+			<p>{num(estimate.channels)} percakapan{estimate.servers ? ` · ${num(estimate.servers)} server` : ""}{estimate.dms ? ` · ${num(estimate.dms)} DM` : ""}.
+				{estimate.messageLimit ? ` Maksimal ${num(estimate.messageLimit)} pesan per percakapan.`
+					: estimate.messages ? ` Sekitar ${num(estimate.messages.likely)} pesan dari data yang diketahui.` : ""}
 			</p>
 			{estimate.media && (
 				<p data-testid="estimate-media">
-					File & gambar: sekitar {num(estimate.media.likely)} unduhan (perkiraan kasar; dari server file Discord, tidak dihitung batas baca)
-					{calls?.mediaRefresh ? `, plus ${num(calls.mediaRefresh)} baca untuk memperbarui link file yang kedaluwarsa (link file Discord berlaku ~24 jam)` : ""}.
+					Sekitar {num(estimate.media.likely)} unduhan file & gambar
+					{calls?.mediaRefresh ? ` dan ${num(calls.mediaRefresh)} permintaan baca untuk memperbarui tautan file` : ""}.
 				</p>
 			)}
-			<p data-testid="estimate-duration">
-				Waktu: sekitar <span className="strong">{duration(likelyMs)}</span>
-				{minMs < likelyMs ? ` (paling cepat ${duration(minMs)})` : ""}
-				{caps ? `. Export memakai paling banyak ${num(caps.perHour)} baca per jam dan ${num(caps.perDay)} per 24 jam (sisa dari batas 1.000 / 8.000 untuk pantauan live)` : ""}.
-			</p>
-			{unknown > 0 && (
+			{unknown > 0 && !estimate.messageLimit && (
 				<p className="small muted" data-testid="estimate-unknown">
-					{num(unknown)} channel belum ada datanya, jadi dihitung 1 halaman masing-masing: kalau channel itu ramai, export bisa jauh lebih lama dari perkiraan ini.
+					Riwayat {num(unknown)} channel belum diketahui. Proses bisa lebih lama dari perkiraan.
 				</p>
 			)}
-		</>
+		</div>
 	);
 }
 
 function JobCard({ job, onChange }: { job: ExportJob; onChange: () => void }) {
 	const p = job.progress || {};
 	const active = job.status === "queued" || job.status === "running";
+	const phase = p.phase || job.phase || "snapshot";
+	const scanningThreads = active && phase === "threads";
+	const channelProgress = scanningThreads
+		? p.threadParents === undefined
+			? "Menyiapkan daftar channel untuk diperiksa…"
+			: `${num(p.threadParentsDone ?? 0)}/${num(p.threadParents)} channel diperiksa`
+		: p.channelsTotal ? `${num(p.channelsDone ?? 0)}/${num(p.channelsTotal)} percakapan selesai` : "";
 	const [err, setErr] = useState<string | null>(null);
 	const call = async (fn: () => Promise<unknown>) => {
 		setErr(null);
@@ -132,14 +152,17 @@ function JobCard({ job, onChange }: { job: ExportJob; onChange: () => void }) {
 	return (
 		<li className="job" data-testid="export-job" data-status={job.status} data-id={job.id} data-error={job.error || ""}>
 			<div className="row between">
-				<div>
-					<span className={`tag ${job.status === "done" ? "ok" : job.status === "failed" ? "bad" : ""}`}>{STATUS_TEXT[job.status]}</span>{" "}
-					<span className="strong">{PHASE_TEXT[p.phase || job.phase || ""] || p.phase}</span>
-					<div className="muted small">
-						Dibuat {fmtTime(job.created_at)} · {describeOptions(job.options)}
+				<div className="job-identity">
+					<span className="icon-tile"><Icon name="archive" /></span>
+					<div>
+						<div className="row gap wrap">
+							<span className="strong">{job.status === "done" ? "Arsip percakapan" : PHASE_TEXT[phase] || STATUS_TEXT[job.status]}</span>
+							<span className={`tag ${job.status === "done" ? "ok" : job.status === "failed" ? "bad" : active ? "accent" : ""}`}>{STATUS_TEXT[job.status]}</span>
+						</div>
+						<div className="muted small">{fmtTime(job.created_at)} · {describeOptions(job.options)}</div>
 					</div>
 				</div>
-				<div className="row gap">
+				<div className="row gap wrap job-actions">
 					{active && (
 						<button className="btn ghost" type="button" onClick={cancel}>
 							Batalkan
@@ -147,7 +170,7 @@ function JobCard({ job, onChange }: { job: ExportJob; onChange: () => void }) {
 					)}
 					{job.status === "done" && (
 						<a className="btn primary" href={`/api/export/${job.id}/download`} data-testid="export-download">
-							Download ZIP ({bytes(job.zip_bytes)})
+							<Icon name="export" /> Unduh ZIP ({bytes(job.zip_bytes)})
 						</a>
 					)}
 					{(job.status === "failed" || job.status === "cancelled") && (
@@ -163,12 +186,14 @@ function JobCard({ job, onChange }: { job: ExportJob; onChange: () => void }) {
 				</div>
 			</div>
 			{active && (
-				<div className="progress" role="progressbar" aria-valuenow={Math.round(percent(job))} aria-valuemin={0} aria-valuemax={100}>
+				<div className="progress" role="progressbar" aria-label="Progres export" aria-valuenow={Math.round(percent(job))} aria-valuemin={0} aria-valuemax={100}
+					aria-valuetext={scanningThreads ? channelProgress : undefined}>
 					<div style={{ width: `${percent(job)}%` }} />
 				</div>
 			)}
 			<div className="muted small" data-testid="export-counts">
-				{p.channelsTotal ? `Channel ${p.channelsDone || 0}/${p.channelsTotal}` : ""}
+				{channelProgress}
+				{scanningThreads && p.channelsTotal ? ` · ${num(p.channelsTotal)} percakapan dalam daftar` : ""}
 				{p.messages ? ` · ${Number(p.messages).toLocaleString("id-ID")} pesan` : ""}
 				{p.media ? ` · media ${p.media.done} ok${p.media.failed ? `, ${p.media.failed} gagal` : ""}${p.media.tooLarge ? `, ${p.media.tooLarge} terlalu besar` : ""}` : ""}
 				{active && p.current?.name ? ` · sekarang: ${p.current.name}${p.current.fetched ? ` (${p.current.fetched})` : ""}` : ""}
@@ -177,6 +202,7 @@ function JobCard({ job, onChange }: { job: ExportJob; onChange: () => void }) {
 			{job.status === "failed" && (
 				<p className="notice bad small" data-testid="export-error">
 					{ERROR_TEXT[job.error || ""] || job.error}
+					{Boolean(p.incompleteChannels) && ` ${num(p.incompleteChannels || 0)} percakapan${p.incompleteNames?.length ? ` (${p.incompleteNames.join(", ")})` : ""}.`}
 					{flagged && p.flag ? ` ${readerBlockText({ code: job.error || "", kind: p.flag.kind, discordCode: p.flag.discordCode })}` : ""}
 					{flagged ? " Cek akunnya dulu (lihat tab Akun), lalu klik Lanjutkan: export melanjutkan dari titik terakhir." : ""}
 				</p>
@@ -186,16 +212,23 @@ function JobCard({ job, onChange }: { job: ExportJob; onChange: () => void }) {
 					Jeda: batas baca Discord untuk export tercapai (per jam / per 24 jam, supaya tidak membaca nonstop). Lanjut otomatis sekitar {clock(p.retryAt)}.
 				</p>
 			)}
+			{job.status === "queued" && p.pausedFor === "browser_rate_limited" && p.retryAt && (
+				<p className="notice warn small" data-testid="export-paused">
+					Discord meminta jeda. Export lanjut otomatis sekitar {clock(p.retryAt)}.
+				</p>
+			)}
 			{err && <p className="notice bad small">{err}</p>}
 		</li>
 	);
 }
 
 export function ExportPage({ status }: { status: Status | null }) {
-	const defaultDays = status?.exportDefaults?.days || 30;
+	const defaultDays = status?.exportDefaults?.days ?? 7;
 	const [jobs, setJobs] = useState<ExportJob[]>([]);
-	const [scope, setScope] = useState<"recent" | "range" | "all">("recent");
-	const [days, setDays] = useState<number>(defaultDays);
+	const [scope, setScope] = useState<"latest" | "recent" | "range" | "all">("recent");
+	const [customDays, setDays] = useState<string | null>(null);
+	const daysInput = customDays ?? String(defaultDays);
+	const days = Number(daysInput);
 	const [from, setFrom] = useState("");
 	const [to, setTo] = useState("");
 	const [includeMedia, setIncludeMedia] = useState(true);
@@ -204,21 +237,38 @@ export function ExportPage({ status }: { status: Status | null }) {
 	const [allPending, setAllPending] = useState<{ body: Record<string, unknown>; estimate: ExportEstimate } | null>(null);
 	const [servers, setServers] = useState<"none" | "selected" | "all">("none");
 	const [structure, setStructure] = useState<Structure | null>(null);
+	const [structureError, setStructureError] = useState<string | null>(null);
+	const [serverSearch, setServerSearch] = useState("");
 	const [guildIds, setGuildIds] = useState<Set<string>>(new Set());
-	const [busy, setBusy] = useState(false);
+	const [busy, setBusy] = useState<"custom" | "everything" | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const [allError, setAllError] = useState<string | null>(null);
 	const [pending, setPending] = useState<{ body: Record<string, unknown>; estimate: ExportEstimate } | null>(null);
 	const [understood, setUnderstood] = useState(false);
+	const [jobsLoading, setJobsLoading] = useState(true);
+	const [jobsError, setJobsError] = useState<string | null>(null);
+	const history = useRef<HTMLElement>(null);
+	const confirmation = useRef<HTMLDivElement>(null);
 	// The confirm box always describes exactly what will be sent: any change of an option closes it (review 2026-11-24).
 	const closeConfirm = () => {
 		setPending(null);
 		setUnderstood(false);
 	};
-	useEffect(closeConfirm, [scope, days, from, to, includeMedia, includeDms, includeRequests, servers, guildIds]);
+	useEffect(closeConfirm, [scope, daysInput, from, to, includeMedia, includeDms, includeRequests, servers, guildIds]);
 	useEffect(() => setAllPending(null), [includeRequests]);
+	useEffect(() => {
+		if (pending || allPending) confirmation.current?.focus();
+	}, [pending, allPending]);
 
 	const load = useCallback(async (background = false) => {
-		setJobs(await api<ExportJob[]>("/export", { background }).catch(() => []));
+		try {
+			setJobs(await api<ExportJob[]>("/export", { background }));
+			setJobsError(null);
+		} catch (e) {
+			setJobsError(errorText(e));
+		} finally {
+			setJobsLoading(false);
+		}
 	}, []);
 
 	useEffect(() => {
@@ -238,9 +288,13 @@ export function ExportPage({ status }: { status: Status | null }) {
 		};
 	}, [load]);
 
+	const loadServers = useCallback(() => {
+		setStructureError(null);
+		void api<Structure>("/structure").then(setStructure).catch((e) => setStructureError(errorText(e)));
+	}, []);
 	useEffect(() => {
-		if (servers === "selected" && !structure) api<Structure>("/structure").then(setStructure);
-	}, [servers, structure]);
+		if (servers === "selected" && !structure) loadServers();
+	}, [servers, structure, loadServers]);
 
 	const body = () => ({
 		scope,
@@ -257,30 +311,36 @@ export function ExportPage({ status }: { status: Status | null }) {
 	// R2: "Export semua" = everything (all history, all servers incl. threads and forum posts, every DM and group DM of
 	// the Direct Messages panel, files and images), behind ONE plain confirm with the honest estimate.
 	const everything = () => ({ preset: "everything", scope: "all", servers: "all", includeDms: true, includeMedia: true, includeRequests });
+	const showHistory = () => {
+		history.current?.focus({ preventScroll: true });
+		history.current?.scrollIntoView({ block: "start" });
+	};
 	const startAll = async () => {
-		setBusy(true);
+		setBusy("everything");
 		setError(null);
+		setAllError(null);
 		try {
 			const b = everything();
 			setAllPending({ body: b, estimate: await api<ExportEstimate>("/export/estimate", { method: "POST", body: b }) });
 		} catch (e) {
-			setError(errorText(e));
+			setAllError(errorText(e));
 		} finally {
-			setBusy(false);
+			setBusy(null);
 		}
 	};
 	const confirmAll = async () => {
 		if (!allPending) return;
-		setBusy(true);
-		setError(null);
+		setBusy("everything");
+		setAllError(null);
 		try {
 			await api("/export", { method: "POST", body: { ...allPending.body, confirm: true } });
 			setAllPending(null);
 			await load();
+			showHistory();
 		} catch (e) {
-			setError(errorText(e));
+			setAllError(errorText(e));
 		} finally {
-			setBusy(false);
+			setBusy(null);
 		}
 	};
 
@@ -289,11 +349,13 @@ export function ExportPage({ status }: { status: Status | null }) {
 		setPending(null);
 		setUnderstood(false);
 		await load();
+		showHistory();
 	};
 
 	const start = async () => {
-		setBusy(true);
+		setBusy("custom");
 		setError(null);
+		setAllError(null);
 		try {
 			const b = body();
 			const estimate = await api<ExportEstimate>("/export/estimate", { method: "POST", body: b });
@@ -309,187 +371,202 @@ export function ExportPage({ status }: { status: Status | null }) {
 		} catch (e) {
 			setError(e instanceof ApiError && e.code === "confirm_required" ? "Export ini besar: konfirmasi dulu." : errorText(e));
 		} finally {
-			setBusy(false);
+			setBusy(null);
 		}
 	};
 
 	const confirmBig = async () => {
 		if (!pending) return;
-		setBusy(true);
+		setBusy("custom");
 		setError(null);
 		try {
 			await create({ ...pending.body, confirm: true });
 		} catch (e) {
 			setError(errorText(e));
 		} finally {
-			setBusy(false);
+			setBusy(null);
 		}
 	};
 
 	const active = jobs.some((j) => j.status === "queued" || j.status === "running");
 	const connected = status?.connection.state === "connected";
 	const blocked = Boolean(status?.readerBlock);
+	const inReview = Boolean(pending || allPending);
+	const unavailable = Boolean(busy || active || !connected || blocked);
+	const dateAllowed = (date: string) => !date || (date >= "2015-01-01" && date <= "2100-12-31");
+	const validDays = Number.isInteger(days) && days >= 1 && days <= 3650;
+	const recentLabel = validDays ? `${num(days)} hari terakhir` : "Beberapa hari terakhir";
+	const inputIssue =
+		scope === "recent" && !validDays ? "Masukkan jumlah hari antara 1 dan 3.650."
+		: scope === "range" && !from && !to ? "Isi setidaknya satu tanggal."
+		: scope === "range" && (!dateAllowed(from) || !dateAllowed(to)) ? "Pilih tanggal antara 2015 dan 2100."
+		: scope === "range" && from && to && from > to ? "Tanggal akhir harus sama dengan atau setelah tanggal mulai."
+		: servers === "selected" && !guildIds.size ? "Pilih minimal satu server."
+		: !includeDms && servers === "none" ? "Pilih DM atau server untuk di-export."
+		: null;
+	const rangeLabel = scope === "recent" ? recentLabel
+		: scope === "latest" ? "Maksimal 50 pesan per percakapan"
+		: scope === "range" && !inputIssue ? `${from ? dateLabel.format(new Date(`${from}T00:00:00`)) : "Awal riwayat"} – ${to ? dateLabel.format(new Date(`${to}T00:00:00`)) : "Sekarang"}`
+		: SCOPES.find((item) => item.id === scope)?.name;
+	const sourceLabel = [
+		includeDms && (includeRequests ? "DM, grup DM & permintaan pesan" : "DM & grup DM"),
+		servers === "all" && "Semua server",
+		servers === "selected" && guildIds.size > 0 && `${num(guildIds.size)} server`,
+	].filter(Boolean).join(" + ") || "Belum dipilih";
+	const search = serverSearch.trim().toLowerCase();
+	const presentGuilds = structure?.guilds.filter((g) => g.present);
+	const matchingGuilds = presentGuilds?.filter((g) => (g.name || g.id).toLowerCase().includes(search));
 
 	return (
 		<div className="stack">
-			<section className="card" data-testid="export-all-card">
-				<h2>Export semua</h2>
-				<p className="muted">
-					Sekali klik: seluruh riwayat semua server (channel, thread, post forum), semua DM & grup DM yang ada di panel Direct Messages, plus file & gambar. Satu ZIP
-					dengan arsip HTML yang bisa dibuka offline dan data JSON mentah.
-				</p>
-				<label className="small">
-					<input type="checkbox" checked={includeRequests} onChange={(e) => setIncludeRequests(e.target.checked)} disabled={Boolean(allPending)} data-testid="include-requests" />{" "}
-					Sertakan juga permintaan pesan & spam (tidak ada di panel Direct Messages; default: tidak)
-				</label>
-				{allPending ? (
-					<div className="confirm-box" data-testid="export-all-confirm">
-						<p className="strong">Export semua?</p>
-						<EstimateText estimate={allPending.estimate} />
-						<p>
-							Membaca sebanyak ini dari satu akun bisa membuat Discord minta verifikasi atau membatasi akun. Kalau itu terjadi, export langsung berhenti dan bisa
-							dilanjutkan nanti. Boleh ditinggal; lanjut sendiri kalau server restart.
-						</p>
-						<div className="row gap">
-							<button className="btn primary" type="button" disabled={busy} onClick={confirmAll} data-testid="export-all-go">
-								Ya, export semua
-							</button>
-							<button className="btn ghost" type="button" onClick={() => setAllPending(null)} data-testid="export-all-cancel">
-								Batal
-							</button>
+			<div className="export-layout">
+				<section className="card export-editor">
+					<SectionHeading icon="archive" title="Siapkan arsip" />
+					<fieldset className="export-fieldset" disabled={inReview || Boolean(busy)}>
+						<legend>Riwayat pesan</legend>
+						<div className="export-scope">
+							{SCOPES.map((item) => (
+								<label className="choice" key={item.id}>
+									<input type="radio" name="scope" checked={scope === item.id} onChange={() => setScope(item.id)} data-testid={`scope-${item.id}`} />
+									<span><strong>{item.id === "recent" ? recentLabel : item.name}</strong><small>{item.detail}</small></span>
+								</label>
+							))}
 						</div>
-					</div>
-				) : (
-					<button className="btn primary big" type="button" onClick={startAll} disabled={busy || active || !connected || blocked || Boolean(pending)} data-testid="btn-export-all">
-						Export semua
-					</button>
-				)}
-			</section>
-			<section className="card">
-				<h2>Atau pilih sendiri</h2>
-				<p className="muted">Default-nya kecil: DM {defaultDays} hari terakhir. Server dan seluruh riwayat dipilih sendiri.</p>
-				<fieldset className="options" disabled={Boolean(pending)}>
-					<legend className="small muted">Rentang waktu</legend>
-					<label>
-						<input type="radio" name="scope" checked={scope === "recent"} onChange={() => setScope("recent")} data-testid="scope-recent" />{" "}
-						<input
-							type="number"
-							min={1}
-							max={3650}
-							value={days}
-							onChange={(e) => setDays(Math.max(1, Math.min(3650, Number(e.target.value) || 1)))}
-							style={{ width: "5em" }}
-							aria-label="Jumlah hari"
-						/>{" "}
-						hari terakhir (disarankan)
-					</label>
-					<label>
-						<input type="radio" name="scope" checked={scope === "range"} onChange={() => setScope("range")} data-testid="scope-range" /> Rentang tanggal
-					</label>
-					{scope === "range" && (
-						<div className="row gap">
-							<label>
-								Dari <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+						{scope === "recent" && (
+							<label className="export-inline-field">
+								<span>Jumlah hari</span>
+								<input type="number" min={1} max={3650} step={1} value={daysInput} onChange={(e) => setDays(e.target.value)} />
 							</label>
-							<label>
-								Sampai <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-							</label>
-						</div>
-					)}
-					<label>
-						<input type="radio" name="scope" checked={scope === "all"} onChange={() => setScope("all")} data-testid="scope-all" /> Semua riwayat (bisa berjam-jam
-						sampai berhari-hari, risiko lebih besar)
-					</label>
-				</fieldset>
-				<fieldset className="options" disabled={Boolean(pending)}>
-					<legend className="small muted">Sumber</legend>
-					<label>
-						<input type="checkbox" checked={includeDms} onChange={(e) => setIncludeDms(e.target.checked)} data-testid="include-dms" /> DM & grup DM
-					</label>
-					<label>
-						<input type="radio" name="servers" checked={servers === "none"} onChange={() => setServers("none")} data-testid="servers-none" /> Tanpa server
-					</label>
-					<label>
-						<input type="radio" name="servers" checked={servers === "selected"} onChange={() => setServers("selected")} data-testid="servers-selected" /> Pilih
-						server tertentu
-					</label>
-					{servers === "selected" && structure && (
-						<div className="guild-pick">
-							{structure.guilds
-								.filter((g) => g.present)
-								.map((g) => (
-									<label key={g.id}>
-										<input
-											type="checkbox"
-											checked={guildIds.has(g.id)}
-											onChange={() =>
-												setGuildIds((prev) => {
-													const next = new Set(prev);
-													if (next.has(g.id)) next.delete(g.id);
-													else next.add(g.id);
-													return next;
-												})
-											}
-										/>{" "}
-										{g.name || g.id}
-									</label>
-								))}
-						</div>
-					)}
-					<label>
-						<input type="radio" name="servers" checked={servers === "all"} onChange={() => setServers("all")} data-testid="servers-all" /> Semua server (berat)
-					</label>
-					<label>
-						<input type="checkbox" checked={includeMedia} onChange={(e) => setIncludeMedia(e.target.checked)} /> Sertakan file & gambar
-					</label>
-				</fieldset>
-				{error && <p className="notice bad">{error}</p>}
-				{blocked && (
-					<p className="notice bad small" data-testid="export-blocked">
-						Pembacaan data sedang dihentikan karena Discord menolak akses akun. Cek di tab Akun dulu.
-					</p>
-				)}
-				{!connected && <p className="notice warn small">Akun Discord harus tersambung untuk mengambil data.</p>}
-				{pending && (
-					<div className="confirm-box" data-testid="export-confirm">
-						<p className="strong">Export besar</p>
-						<EstimateText estimate={pending.estimate} />
-						<p>
-							Membaca sebanyak ini dari satu akun bisa membuat Discord minta verifikasi atau membatasi akun. Kalau itu terjadi, export langsung berhenti dan bisa
-							dilanjutkan nanti.
-						</p>
-						<label>
-							<input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} data-testid="export-understood" /> Saya paham risikonya
+						)}
+						{scope === "range" && (
+							<div className="export-dates form">
+								<label>Tanggal mulai<input type="date" value={from} min="2015-01-01" max={to || "2100-12-31"} onChange={(e) => setFrom(e.target.value)} /></label>
+								<label>Tanggal akhir<input type="date" value={to} min={from || "2015-01-01"} max="2100-12-31" onChange={(e) => setTo(e.target.value)} /></label>
+							</div>
+						)}
+					</fieldset>
+					<fieldset className="export-fieldset" disabled={inReview || Boolean(busy)}>
+						<legend>Sumber percakapan</legend>
+						<label className="choice check-choice">
+							<input type="checkbox" checked={includeDms} onChange={(e) => setIncludeDms(e.target.checked)} data-testid="include-dms" />
+							<span><strong>DM & grup DM</strong></span>
 						</label>
-						<div className="row gap">
-							<button className="btn primary" type="button" disabled={!understood || busy} onClick={confirmBig} data-testid="export-confirm-go">
-								Ya, mulai export besar
-							</button>
-							<button className="btn ghost" type="button" onClick={closeConfirm} data-testid="export-confirm-cancel">
-								Batal
-							</button>
+						<div className="export-server-options" role="group" aria-label="Server">
+							<label><input type="radio" name="servers" checked={servers === "none"} onChange={() => setServers("none")} data-testid="servers-none" /> Tanpa server</label>
+							<label><input type="radio" name="servers" checked={servers === "selected"} onChange={() => setServers("selected")} data-testid="servers-selected" /> Pilih server</label>
+							<label><input type="radio" name="servers" checked={servers === "all"} onChange={() => setServers("all")} data-testid="servers-all" /> Semua server</label>
 						</div>
-					</div>
-				)}
-				<button className="btn primary big" type="button" onClick={start} disabled={busy || active || !connected || blocked || Boolean(pending)} data-testid="btn-export">
-					Mulai export
-				</button>
-				<p className="hint" data-testid="export-hint">
-					Berjalan pelan di latar belakang supaya lebih aman, tapi tetap ada risiko akun dibatasi Discord, apalagi untuk export besar. Kalau Discord minta
-					verifikasi atau menolak akses, export langsung berhenti dan bisa dilanjutkan setelah akunnya dicek. Boleh ditinggal; lanjut sendiri kalau server restart.
-				</p>
-			</section>
-			<section className="card">
-				<h2>Riwayat export</h2>
-				{jobs.length === 0 ? (
-					<p className="muted">Belum ada.</p>
-				) : (
+						{servers === "selected" && (
+							<div className="guild-pick">
+								{structureError ? (
+									<div className="row gap wrap">
+										<span className="small" role="alert">{structureError}</span>
+										<button className="btn small" type="button" onClick={loadServers}>Coba lagi</button>
+									</div>
+								) : !presentGuilds ? <p className="muted small" role="status">Memuat daftar server…</p>
+								: presentGuilds.length === 0 ? <p className="muted small">Belum ada server yang tersedia.</p>
+								: (
+									<>
+										<div className="row gap wrap between">
+											<input type="search" aria-label="Cari server" placeholder="Cari server…" value={serverSearch} onChange={(e) => setServerSearch(e.target.value)} />
+											<span className="small muted">{num(guildIds.size)} dipilih</span>
+										</div>
+										<div className="guild-options">
+											{matchingGuilds?.map((g) => (
+												<label key={g.id}>
+													<input type="checkbox" checked={guildIds.has(g.id)} onChange={(e) => {
+														const next = new Set(guildIds);
+														if (e.target.checked) next.add(g.id);
+														else next.delete(g.id);
+														setGuildIds(next);
+													}} />{g.name || g.id}
+												</label>
+											))}
+											{matchingGuilds?.length === 0 && <p className="muted small">Tidak ada server yang cocok.</p>}
+										</div>
+									</>
+								)}
+							</div>
+						)}
+					</fieldset>
+					<fieldset className="export-fieldset" disabled={inReview || Boolean(busy)}>
+						<legend>Isi arsip</legend>
+						<label className="choice check-choice">
+							<input type="checkbox" checked={includeMedia} onChange={(e) => setIncludeMedia(e.target.checked)} />
+							<span><strong>Sertakan file & gambar</strong><small>Lampiran yang tersedia ikut masuk ke ZIP.</small></span>
+						</label>
+						<label className="choice check-choice">
+							<input type="checkbox" checked={includeRequests} onChange={(e) => setIncludeRequests(e.target.checked)} data-testid="include-requests" />
+							<span><strong>Sertakan permintaan pesan & spam</strong><small>Untuk DM, termasuk saat memilih Export semua.</small></span>
+						</label>
+					</fieldset>
+				</section>
+				<div className="stack export-aside">
+					<section className="card export-summary">
+						<SectionHeading icon="export" title="Ringkasan arsip" />
+						<dl className="summary-list">
+							<div><dt>Riwayat</dt><dd>{rangeLabel}</dd></div>
+							<div><dt>Sumber</dt><dd>{sourceLabel}</dd></div>
+							<div><dt>Lampiran</dt><dd>{includeMedia ? "Disertakan" : "Tidak disertakan"}</dd></div>
+							<div><dt>Format</dt><dd>ZIP · HTML offline & JSON</dd></div>
+						</dl>
+						{error && <p className="notice bad" role="alert">{error}</p>}
+						{blocked ? (
+							<p className="notice bad small" data-testid="export-blocked">Pembacaan dijeda oleh Discord. <a href="#/akun">Periksa akun</a> untuk melanjutkan.</p>
+						) : !connected ? (
+							<p className="notice warn small"><a href="#/akun">Sambungkan akun Discord</a> untuk memulai export.</p>
+						) : active ? (
+							<p className="notice small">Export sedang berjalan. <button className="text-button" type="button" onClick={showHistory}>Lihat progres</button></p>
+						) : inputIssue ? <p className="notice small">{inputIssue}</p> : null}
+						{pending && (
+							<div className="confirm-box" data-testid="export-confirm" tabIndex={-1} ref={confirmation}>
+								<p className="strong">Konfirmasi export besar</p>
+								<EstimateText estimate={pending.estimate} />
+								<p>Discord bisa meminta verifikasi atau membatasi akun. Export bisa dilanjutkan setelah akun diperiksa.</p>
+								<label>
+									<input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} data-testid="export-understood" /> Saya paham risikonya
+								</label>
+								<div className="row gap wrap">
+									<button className="btn primary" type="button" disabled={!understood || unavailable} onClick={confirmBig} data-testid="export-confirm-go">Mulai export besar</button>
+									<button className="btn ghost" type="button" disabled={Boolean(busy)} onClick={closeConfirm} data-testid="export-confirm-cancel">Batal</button>
+								</div>
+							</div>
+						)}
+						<button className="btn primary export-submit" type="button" onClick={start} disabled={unavailable || inReview || Boolean(inputIssue)} data-testid="btn-export">
+							<Icon name="export" />{busy === "custom" && !inReview ? "Menyiapkan…" : "Mulai export"}
+						</button>
+						<p className="hint" data-testid="export-hint">Percakapan yang dibuka di Discord Web bisa tertandai sudah dibaca. Export berjalan di latar belakang dan tetap memiliki risiko pembatasan dari Discord.</p>
+					</section>
+					<section className="card" data-testid="export-all-card">
+						<SectionHeading icon="server" title="Export semua">Seluruh riwayat channel teks, pengumuman, forum, media, dan DM, termasuk thread dan lampiran.</SectionHeading>
+						{allError && <p className="notice bad" role="alert">{allError}</p>}
+						{allPending ? (
+							<div className="confirm-box" data-testid="export-all-confirm" tabIndex={-1} ref={confirmation}>
+								<p className="strong">Konfirmasi export semua</p>
+								<EstimateText estimate={allPending.estimate} />
+								<p>Discord bisa meminta verifikasi atau membatasi akun. Export bisa dilanjutkan setelah akun diperiksa.</p>
+								<div className="row gap wrap">
+									<button className="btn primary" type="button" disabled={unavailable} onClick={confirmAll} data-testid="export-all-go">Ya, export semua</button>
+									<button className="btn ghost" type="button" disabled={Boolean(busy)} onClick={() => { setAllPending(null); setAllError(null); }} data-testid="export-all-cancel">Batal</button>
+								</div>
+							</div>
+						) : (
+							<button className="btn" type="button" onClick={startAll} disabled={unavailable || inReview} data-testid="btn-export-all">
+								{busy === "everything" ? "Menghitung…" : "Lihat perkiraan"} <Icon name="arrow" />
+							</button>
+						)}
+					</section>
+				</div>
+			</div>
+			<section className="card export-history" tabIndex={-1} ref={history} aria-label="Riwayat export">
+				<SectionHeading icon="clock" title="Riwayat export" />
+				{jobsError && <p className="notice bad" role="alert">{jobsError} <button className="text-button" type="button" onClick={() => void load()}>Muat ulang</button></p>}
+				{jobs.length > 0 ? (
 					<ul className="jobs">
-						{jobs.map((j) => (
-							<JobCard key={j.id} job={j} onChange={() => load()} />
-						))}
+						{jobs.map((j) => <JobCard key={j.id} job={j} onChange={() => load()} />)}
 					</ul>
-				)}
+				) : jobsLoading ? <p className="muted" role="status">Memuat riwayat…</p>
+				: !jobsError && <EmptyState icon="archive" title="Belum ada arsip">Progres dan tautan unduhan akan muncul di sini.</EmptyState>}
 			</section>
 		</div>
 	);

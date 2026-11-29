@@ -1,16 +1,22 @@
 // Export harvest: Discord -> local DB, resumable. Phases: snapshot (channel list from the live READY state +
-// permissions), threads (threads/search active + archived, like the official client and DiscordChatExporter's user
-// path), messages (after= paging oldest -> newest, a checkpoint per page), media (CDN downloads).
+// permissions), threads (active + archived), messages (newest to oldest), media (CDN downloads).
+import { randomInt } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
+import config from "../config.js";
 import { q } from "../db/pool.js";
+import { ReaderError } from "../engine/reader.js";
 import { canReadHistory } from "../engine/permissions.js";
 import log from "../log.js";
 import { collectMessageMedia, downloadPendingMedia, mediaUrlKey, queueMedia } from "../media/media.js";
 import { noteThreadParent } from "../monitor/watch.js";
 import { snowflakeFromTime, upsertChannels, upsertMessages, upsertUsers } from "../store/discord-store.js";
+import { HISTORY_RETRY_CODES } from "./browser-history.js";
 
 const hlog = log.child("[export]");
-const MESSAGE_TYPES_WITH_HISTORY = [0, 2, 5, 13];
-const THREAD_PARENT_TYPES = [0, 5, 15, 16];
+const MESSAGE_TYPES_WITH_HISTORY = [0, 5];
+const THREAD_PARENT_TYPES = [...MESSAGE_TYPES_WITH_HISTORY, 15, 16];
+const VOICE_CHANNEL_TYPES = [2, 13];
+const FINAL_CURSOR_STATES = ["done", "no_access", "skipped"];
 const NO_ACCESS_CODES = new Set([50001, 50013, 10003]);
 
 const cmpId = (a, b) => (BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0);
@@ -25,7 +31,8 @@ export class ExportAborted extends Error {
 /** The id window of a job: after = exclusive lower bound, upper = exclusive upper bound (null = none). */
 export function idWindow(options) {
   const after = options.from ? (BigInt(snowflakeFromTime(options.from)) - 1n).toString() : "0";
-  const upper = options.to ? snowflakeFromTime(new Date(new Date(options.to).getTime() + 1)) : null;
+  const until = Math.min(options.to ? Date.parse(options.to) : Infinity, options.historyUntil ? Date.parse(options.historyUntil) : Infinity);
+  const upper = Number.isFinite(until) ? snowflakeFromTime(new Date(until + 1)) : null;
   return { after, upper };
 }
 
@@ -66,7 +73,7 @@ async function planCursors(opts, accountId) {
       WHERE g.present AND c.deleted_at IS NULL AND (c.kind = 'guild' AND c.type = ANY($1::int[]))
         AND ($2::bigint[] IS NULL OR c.guild_id = ANY($2::bigint[]))
       ORDER BY g.name NULLS LAST, g.id, c.position NULLS LAST, c.id`,
-    [[...MESSAGE_TYPES_WITH_HISTORY, 15, 16], guildFilter]
+    [THREAD_PARENT_TYPES, guildFilter]
   );
   for (const c of chans) {
     const access = canReadHistory({
@@ -89,14 +96,15 @@ async function planCursors(opts, accountId) {
   );
   for (const t of threads) cursors.push({ id: t.id, state: "pending" });
   const noAccess = new Set(cursors.filter((c) => c.state === "no_access").map((c) => c.id));
-  const threadParents = chans.filter((c) => THREAD_PARENT_TYPES.includes(c.type) && !noAccess.has(c.id)).length;
+  const threadParents = chans.filter((c) => !noAccess.has(c.id)).length;
   const servers = new Set(chans.map((c) => c.gid)).size;
   return { cursors, threadParents, servers };
 }
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
-const PAGE = 100; // the export pages 100 messages per call
+const PAGE = 50; // initial estimate for a page loaded by Discord Web
+export const FIRST_BATCH_LIMIT = 50;
 const THREAD_PAGE = 25; // threads/search answers 25 threads per call
 const LINK_LIFETIME_MS = 20 * HOUR_MS; // Discord's signed CDN links live ~24 h; counted as 20 h to be on the safe side
 const MIN_OBSERVATION_MS = 6 * HOUR_MS; // a message rate is only trusted after this long of store-all observation
@@ -106,7 +114,7 @@ const MIN_OBSERVATION_MS = 6 * HOUR_MS; // a message rate is only trusted after 
  * the reads go at the pace until a cap is reached, then wait until the window frees (an hour, or a day, after the
  * batch started). Pure.
  */
-export function readDurationMs(calls, { perHour, perDay, paceMs = 1350 }) {
+export function readDurationMs(calls, { perHour, perDay, paceMs = paceMsOf() }) {
   const n = Math.max(0, Math.ceil(calls));
   if (!n) return 0;
   const pace = Math.max(1, paceMs);
@@ -121,10 +129,13 @@ export function readDurationMs(calls, { perHour, perDay, paceMs = 1350 }) {
 }
 
 /** The reader's average time per call at its pacing (interval + half the jitter + the periodic pause, spread). */
-export function paceMsOf(pacing = {}) {
-  const interval = Number(pacing.minIntervalMs ?? 900) + Number(pacing.jitterMs ?? 600) / 2;
-  const every = Number(pacing.pauseEvery ?? 40);
-  const pause = every > 0 ? (Number(pacing.pauseMinMs ?? 4000) + Number(pacing.pauseMaxMs ?? 8000)) / 2 / every : 0;
+export function paceMsOf(pacing = config.reader) {
+  const defaults = config.reader;
+  const interval = Number(pacing.minIntervalMs ?? defaults.minIntervalMs) + Number(pacing.jitterMs ?? defaults.jitterMs) / 2;
+  const every = Number(pacing.pauseEvery ?? defaults.pauseEvery);
+  const pauseMin = Number(pacing.pauseMinMs ?? defaults.pauseMinMs);
+  const pauseMax = Math.max(pauseMin, Number(pacing.pauseMaxMs ?? defaults.pauseMaxMs));
+  const pause = every > 0 ? (pauseMin + pauseMax) / 2 / every : 0;
   return Math.max(1, Math.round(interval + pause));
 }
 
@@ -140,7 +151,9 @@ export function paceMsOf(pacing = {}) {
  *   duration at the export's share of the read caps (the caps minus the live monitor's reserve) and the reader's pace.
  */
 export async function estimateExport(opts, { accountId = null, caps = null, paceMs = null, now = Date.now(), observationSince = null } = {}) {
-  const { cursors, threadParents, servers } = await planCursors(opts, accountId);
+  const { cursors, threadParents: parents, servers } = await planCursors(opts, accountId);
+  const firstBatchOnly = opts.scope === "latest";
+  const threadParents = firstBatchOnly ? 0 : parents;
   const pendingIds = cursors.filter((c) => c.state === "pending").map((c) => c.id);
   const dms = opts.includeDms !== false ? (await dmPanelChannels({ includeRequests: opts.includeRequests === true })).length : 0;
   const { after, upper } = idWindow(opts);
@@ -154,14 +167,21 @@ export async function estimateExport(opts, { accountId = null, caps = null, pace
        FROM channel c WHERE c.id = ANY($1::bigint[])`,
     [pendingIds]
   );
-  const { rows: stored } = await q(
-    `SELECT channel_id::text AS id, count(*)::int AS n FROM message
-      WHERE channel_id = ANY($1::bigint[]) AND id > $2 ${upper ? "AND id < $3" : ""} GROUP BY channel_id`,
-    upper ? [pendingIds, after, upper] : [pendingIds, after]
+  const { rows: stored } = firstBatchOnly ? await q(
+    `SELECT channel.id::text AS id, batch.n FROM unnest($1::bigint[]) AS channel(id)
+       CROSS JOIN LATERAL (SELECT count(*)::int AS n FROM (
+         SELECT id FROM message WHERE channel_id = channel.id ORDER BY id DESC LIMIT $2
+       ) AS recent) AS batch`,
+    [pendingIds, FIRST_BATCH_LIMIT]
+  ) : await q(
+    `SELECT channel_id::text AS id, count(*)::int AS scanned,
+            count(*) FILTER (WHERE $3::bigint IS NULL OR id < $3)::int AS n
+       FROM message WHERE channel_id = ANY($1::bigint[]) AND id > $2 GROUP BY channel_id`,
+    [pendingIds, after, upper]
   );
-  const storedBy = new Map(stored.map((r) => [r.id, r.n]));
+  const storedBy = new Map(stored.map((row) => [row.id, row]));
   let observedBy = new Map();
-  if (obsStart && observedMs >= MIN_OBSERVATION_MS) {
+  if (!firstBatchOnly && obsStart && observedMs >= MIN_OBSERVATION_MS) {
     const { rows: obs } = await q(
       `SELECT channel_id::text AS id, count(*)::int AS n FROM message
         WHERE channel_id = ANY($1::bigint[]) AND source IN ('realtime', 'backfill') AND created_at >= $2 GROUP BY channel_id`,
@@ -174,12 +194,14 @@ export async function estimateExport(opts, { accountId = null, caps = null, pace
   let likelyPages = 0;
   let unknownChannels = 0;
   for (const c of chans) {
-    const known = storedBy.get(c.id) || 0;
-    knownMessages += known;
+    const known = storedBy.get(c.id)?.n || 0;
+    knownMessages += firstBatchOnly ? Math.min(known, FIRST_BATCH_LIMIT) : known;
     let estimate = known;
+    let scanEstimate = storedBy.get(c.id)?.scanned || 0;
     let basis = known > 0;
     if (c.kind === "thread" && Number.isInteger(c.thread_count)) {
       estimate = Math.max(estimate, c.thread_count + 1);
+      scanEstimate = Math.max(scanEstimate, estimate);
       basis = true;
     } else if (observedBy.has(c.id)) {
       const perMs = observedBy.get(c.id) / observedMs;
@@ -187,14 +209,15 @@ export async function estimateExport(opts, { accountId = null, caps = null, pace
       const last = c.last_message_id ? Number((BigInt(c.last_message_id) >> 22n) + 1420070400000n) : now;
       const span = Math.max(0, Math.min(windowTo, last) - Math.max(windowFrom, created));
       estimate = Math.max(estimate, Math.round(perMs * span));
+      scanEstimate = Math.max(scanEstimate, Math.round(perMs * Math.max(0, Math.min(now, last) - Math.max(windowFrom, created))));
       basis = true;
     }
     if (!basis) unknownChannels += 1;
-    likelyMessages += estimate;
-    likelyPages += Math.floor(estimate / PAGE) + 1;
+    likelyMessages += firstBatchOnly ? Math.min(estimate, FIRST_BATCH_LIMIT) : estimate;
+    likelyPages += firstBatchOnly ? 1 : Math.floor(Math.max(estimate, scanEstimate) / PAGE) + 1;
   }
   // thread listings: active + archived per text / forum parent, 25 per call, from the threads Solo knows per parent
-  const parentIds = cursors.map((c) => c.id);
+  const parentIds = firstBatchOnly ? [] : cursors.map((c) => c.id);
   const { rows: tcounts } = await q(
     `SELECT p.id::text, count(t.id)::int AS n FROM channel p LEFT JOIN channel t ON t.parent_id = p.id AND t.kind = 'thread'
       WHERE p.id = ANY($1::bigint[]) AND p.kind = 'guild' AND p.type = ANY($2::int[]) GROUP BY p.id`,
@@ -204,7 +227,9 @@ export async function estimateExport(opts, { accountId = null, caps = null, pace
   // media: files known for these channels + the likely new ones at the attachment rate seen in stored messages
   let mediaKnown = 0;
   let mediaLikely = 0;
-  if (opts.includeMedia !== false) {
+  if (opts.includeMedia !== false && firstBatchOnly) {
+    mediaLikely = Math.round(likelyMessages * 0.05);
+  } else if (opts.includeMedia !== false) {
     const { rows: m } = await q(
       `SELECT count(*) FILTER (WHERE kind IN ('attachment', 'embed', 'sticker'))::int AS files FROM media WHERE channel_id = ANY($1::bigint[])`,
       [pendingIds]
@@ -218,11 +243,16 @@ export async function estimateExport(opts, { accountId = null, caps = null, pace
   const likelyMessageCalls = Math.max(likelyPages, pendingIds.length) + Math.max(listings, threadParents * 2);
   const perHour = caps?.exportPerHour ?? caps?.perHour ?? 900;
   const perDay = caps?.exportPerDay ?? caps?.perDay ?? 7200;
-  const pace = paceMs ?? 1350;
-  const messagesMs = readDurationMs(likelyMessageCalls, { perHour, perDay, paceMs: pace });
+  const pace = paceMs ?? paceMsOf();
+  const readPacing = { perHour, perDay, paceMs: pace };
+  const { conversationDelayMinMs, conversationDelayMaxMs } = config.exporter;
+  const switches = Math.max(0, pendingIds.length - 1);
+  const expectedSwitchDelayMs = switches * (conversationDelayMinMs + conversationDelayMaxMs) / 2;
+  const minMs = readDurationMs(minCalls, readPacing) + switches * conversationDelayMinMs;
+  const messagesMs = readDurationMs(likelyMessageCalls, readPacing) + expectedSwitchDelayMs;
   // links of files read more than ~20 h before the media phase starts are expired by then: one refresh read each
   const expiredShare = messagesMs > LINK_LIFETIME_MS ? 1 - LINK_LIFETIME_MS / messagesMs : 0;
-  const mediaRefresh = Math.round(mediaLikely * expiredShare);
+  const mediaRefresh = firstBatchOnly ? 0 : Math.round(mediaLikely * expiredShare);
   const likelyCalls = likelyMessageCalls + mediaRefresh;
   return {
     dms,
@@ -235,14 +265,15 @@ export async function estimateExport(opts, { accountId = null, caps = null, pace
     calls: { min: minCalls, likely: likelyCalls, threadListings: Math.max(listings, threadParents * 2), mediaRefresh },
     media: { known: mediaKnown, likely: mediaLikely },
     duration: {
-      minMs: readDurationMs(minCalls, { perHour, perDay, paceMs: pace }),
-      likelyMs: readDurationMs(likelyCalls, { perHour, perDay, paceMs: pace }),
+      minMs,
+      likelyMs: readDurationMs(likelyCalls, readPacing) + expectedSwitchDelayMs,
     },
     caps: { perHour, perDay, paceMs: pace },
     observationHours: Math.floor(observedMs / HOUR_MS),
     minCalls,
-    minMinutes: Math.ceil((minCalls * pace) / 60_000),
-    fullHistory: !opts.from, // no start = everything up to the end of the window
+    minMinutes: Math.ceil(minMs / 60_000),
+    fullHistory: !firstBatchOnly && !opts.from,
+    ...(firstBatchOnly ? { messageLimit: FIRST_BATCH_LIMIT } : {}),
   };
 }
 
@@ -261,6 +292,31 @@ export async function snapshotPhase(job, { accountId, progress }) {
   const { rows: count } = await q("SELECT count(*)::int AS n FROM export_cursor WHERE job_id = $1", [job.id]);
   progress.set({ channelsTotal: count[0].n });
   hlog.info("snapshot", { job: job.id, channels: count[0].n });
+}
+
+/** Apply the current scope to checkpoints from older versions before continuing the job. */
+export async function pruneVoiceCursors(job, progress) {
+  const { rows: [counts] } = await q(
+    `WITH removed AS (
+       DELETE FROM export_cursor ec
+       USING channel c LEFT JOIN channel parent ON parent.id = c.parent_id
+       WHERE ec.job_id = $1 AND ec.channel_id = c.id
+         AND ((c.kind = 'guild' AND c.type = ANY($2::int[]))
+           OR (c.kind = 'thread' AND parent.kind = 'guild' AND parent.type = ANY($2::int[])))
+       RETURNING ec.channel_id
+     )
+     SELECT (SELECT count(*)::int FROM removed) AS removed,
+            count(*)::int AS "channelsTotal",
+            count(*) FILTER (WHERE ec.state = ANY($3::text[]))::int AS "channelsDone",
+            COALESCE(sum(ec.fetched) FILTER (WHERE ec.oldest_seen_id IS NOT NULL OR ec.state = ANY($3::text[])), 0) AS messages
+       FROM export_cursor ec WHERE ec.job_id = $1
+         AND NOT EXISTS (SELECT 1 FROM removed WHERE removed.channel_id = ec.channel_id)`,
+    [job.id, VOICE_CHANNEL_TYPES, FINAL_CURSOR_STATES]
+  );
+  if (counts.removed || job.phase === "media" || job.phase === "build") {
+    progress.set({ channelsTotal: counts.channelsTotal, channelsDone: counts.channelsDone, messages: Number(counts.messages), current: null });
+  }
+  if (counts.removed) hlog.info("removed voice channels from export", { job: job.id, channels: counts.removed });
 }
 
 async function storePage(messages, { guildId, includeMedia }) {
@@ -350,54 +406,108 @@ export async function threadsPhase(job, { reader, signal, progress }) {
   }
 }
 
-/** Messages: page every pending channel forward from its checkpoint. */
-export async function messagesPhase(job, { reader, signal, progress }) {
+/** Messages: read each conversation down to the export's start date. */
+export async function messagesPhase(job, { reader, history, signal, progress }) {
   const opts = job.options;
+  const firstBatchOnly = opts.scope === "latest";
   const { after: floor, upper } = idWindow(opts);
   const includeMedia = opts.includeMedia !== false;
+  const { conversationDelayMinMs, conversationDelayMaxMs } = config.exporter;
   const { rows } = await q(
-    `SELECT ec.channel_id::text AS id, ec.last_id::text AS last_id, ec.fetched, c.guild_id::text AS guild_id,
+    `SELECT ec.channel_id::text AS id, ec.oldest_seen_id::text AS oldest_seen_id, ec.fetched, ec.state, ec.message_ids,
+            c.guild_id::text AS guild_id, g.name AS guild_name, c.kind,
+            CASE WHEN c.kind = 'guild' THEN c.parent_id::text END AS category_id,
+            forum.id::text AS forum_parent_id, (c.message_request OR c.spam) AS message_request,
             COALESCE(c.name, '') AS name
        FROM export_cursor ec LEFT JOIN channel c ON c.id = ec.channel_id
-      WHERE ec.job_id = $1 AND ec.state IN ('pending', 'running') ORDER BY ec.ord`,
+       LEFT JOIN guild g ON g.id = c.guild_id
+       LEFT JOIN channel forum ON c.kind = 'thread' AND forum.id = c.parent_id AND forum.type IN (15, 16)
+      WHERE ec.job_id = $1 ORDER BY min(ec.ord) OVER (PARTITION BY c.guild_id), ec.ord`,
     [job.id]
   );
+  const finalStates = new Set(FINAL_CURSOR_STATES);
+  let channelsDone = rows.filter((row) => finalStates.has(row.state)).length;
+  let messages = rows.reduce((count, row) => count + (row.oldest_seen_id || finalStates.has(row.state) ? row.fetched : 0), 0);
+  const incomplete = [];
+  let openedConversation = false;
+  progress.set({ channelsTotal: rows.length, channelsDone, messages, incompleteChannels: 0, incompleteNames: [] });
   for (const row of rows) {
+    if (finalStates.has(row.state)) continue;
     checkAbort(signal);
-    await q("UPDATE export_cursor SET state = 'running', attempts = attempts + 1 WHERE job_id = $1 AND channel_id = $2", [job.id, row.id]);
-    let after = row.last_id || floor;
-    let fetched = row.fetched;
-    let finalState = "done";
-    let error = null;
-    progress.set({ current: { channelId: row.id, name: row.name, fetched } });
-    for (;;) {
-      checkAbort(signal);
-      const res = await reader.get(`/channels/${row.id}/messages`, { limit: 100, after }, { signal, budget: "export" });
-      if (res.status === 403 || NO_ACCESS_CODES.has(res.discordCode)) {
-        finalState = "no_access";
-        break;
-      }
-      if (res.status !== 200 || !Array.isArray(res.data)) {
-        finalState = "error";
-        error = `http_${res.status}`;
-        break;
-      }
-      const batch = [...res.data].sort((a, b) => cmpId(String(a.id), String(b.id)));
-      const inRange = upper ? batch.filter((m) => cmpId(String(m.id), upper) < 0) : batch;
-      const stored = await storePage(inRange, { guildId: row.guild_id, includeMedia });
-      fetched += stored;
-      if (batch.length) after = String(batch[batch.length - 1].id);
-      await q("UPDATE export_cursor SET last_id = $3, fetched = $4 WHERE job_id = $1 AND channel_id = $2", [job.id, row.id, after === "0" ? null : after, fetched]);
-      progress.add({ messages: stored });
-      progress.set({ current: { channelId: row.id, name: row.name, fetched } });
-      if (batch.length < 100 || inRange.length < batch.length) break;
+    const captured = firstBatchOnly && row.message_ids !== null;
+    const reachedFloor = row.oldest_seen_id && cmpId(row.oldest_seen_id, floor) <= 0;
+    const reachedForumStart = row.forum_parent_id && row.oldest_seen_id === row.id;
+    if (captured || reachedFloor || reachedForumStart) {
+      await q("UPDATE export_cursor SET state = 'done', error = NULL WHERE job_id = $1 AND channel_id = $2", [job.id, row.id]);
+      progress.set({ channelsDone: ++channelsDone });
+      continue;
     }
-    await q("UPDATE export_cursor SET state = $3, error = $4 WHERE job_id = $1 AND channel_id = $2", [job.id, row.id, finalState, error]);
-    progress.add({ channelsDone: 1 });
+    let checkpoint = row.oldest_seen_id;
+    let fetched = checkpoint ? row.fetched : 0;
+    if (openedConversation && conversationDelayMaxMs > 0) {
+      await wait(randomInt(conversationDelayMinMs, conversationDelayMaxMs + 1), undefined, { signal });
+    }
+    const blocked = blockError(reader);
+    if (blocked) throw blocked;
+    openedConversation = true;
+    const onBatch = async (batch, oldest) => {
+      checkAbort(signal);
+      if (oldest && checkpoint && cmpId(oldest, checkpoint) >= 0) return;
+      const unique = new Map(batch.map((message) => [message.id, message]));
+      let inRange = Array.from(unique.values()).filter(({ id }) =>
+        (!checkpoint || cmpId(id, checkpoint) < 0) && cmpId(id, floor) > 0 && (!upper || cmpId(id, upper) < 0));
+      if (firstBatchOnly) inRange = inRange.sort((a, b) => cmpId(b.id, a.id)).slice(0, FIRST_BATCH_LIMIT);
+      const stored = await storePage(inRange, { guildId: row.guild_id, includeMedia });
+      await q("UPDATE export_cursor SET oldest_seen_id = $3, fetched = $4, message_ids = $5 WHERE job_id = $1 AND channel_id = $2", [
+        job.id, row.id, oldest, fetched + stored, firstBatchOnly ? inRange.map(({ id }) => id) : null,
+      ]);
+      checkpoint = oldest;
+      fetched += stored;
+      messages += stored;
+      progress.set({ messages, current: { channelId: row.id, name: row.name, fetched } });
+    };
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      checkAbort(signal);
+      progress.set({ current: { channelId: row.id, name: row.name, fetched } });
+      await q("UPDATE export_cursor SET state = 'running', attempts = attempts + 1 WHERE job_id = $1 AND channel_id = $2", [job.id, row.id]);
+      try {
+        const state = await history.collect({
+          channelId: row.id, channelName: row.name, guildId: row.guild_id, guildName: row.guild_name,
+          categoryId: row.category_id, forumParentId: row.forum_parent_id, isThread: row.kind === "thread",
+          messageRequest: row.message_request, checkpoint, floor, signal, onBatch, firstBatchOnly,
+        });
+        checkAbort(signal);
+        await q("UPDATE export_cursor SET state = $3, error = NULL WHERE job_id = $1 AND channel_id = $2", [job.id, row.id, state]);
+        progress.set({ channelsDone: ++channelsDone });
+        break;
+      } catch (error) {
+        if (!HISTORY_RETRY_CODES.has(error.code)) throw error;
+        if (attempt < 2) continue;
+        await q("UPDATE export_cursor SET state = 'error', error = $3 WHERE job_id = $1 AND channel_id = $2", [job.id, row.id, error.code]);
+        incomplete.push(row.name || row.id);
+        progress.set({ incompleteChannels: incomplete.length, incompleteNames: incomplete.slice(0, 5) });
+      }
+    }
   }
+  progress.set({ current: null });
+  if (incomplete.length) throw new ReaderError("history_incomplete");
 }
 
 /** Media: download what the selected channels reference (attachments, embeds, stickers, emoji, avatars, icons). */
+export async function firstBatchMediaKeys(messageIds) {
+  const keys = new Set();
+  for (let start = 0; start < messageIds.length; start += 500) {
+    const { rows } = await q("SELECT raw FROM message WHERE id = ANY($1::bigint[])", [messageIds.slice(start, start + 500)]);
+    for (const { raw } of rows) {
+      for (const item of collectMessageMedia(raw)) {
+        const key = mediaUrlKey(item.url);
+        if (key) keys.add(key.slice(0, 2000));
+      }
+    }
+  }
+  return [...keys];
+}
+
 /** The reader's block as an error (B6): Discord refused the account, nothing more is fetched, not even from the CDN. */
 export function blockError(reader) {
   const b = reader?.blocked;
@@ -407,8 +517,10 @@ export function blockError(reader) {
 
 export async function mediaPhase(job, { reader, signal, progress }) {
   if (job.options.includeMedia === false) return;
-  const { rows } = await q("SELECT channel_id::text AS id FROM export_cursor WHERE job_id = $1", [job.id]);
+  const firstBatchOnly = job.options.scope === "latest";
+  const { rows } = await q("SELECT channel_id::text AS id, message_ids FROM export_cursor WHERE job_id = $1", [job.id]);
   const channelIds = rows.map((r) => r.id);
+  const urlKeys = firstBatchOnly ? await firstBatchMediaKeys(rows.flatMap((row) => row.message_ids || [])) : null;
   const totals = { done: 0, failed: 0, tooLarge: 0, blocked: 0 };
   const refreshUrl = async (row) => {
     if (!row.message_id || !row.channel_id) return null;
@@ -421,7 +533,7 @@ export async function mediaPhase(job, { reader, signal, progress }) {
   };
   for (let round = 0; round < 10_000; round += 1) {
     checkAbort(signal);
-    const result = await downloadPendingMedia({ channelIds, limit: 200, refreshUrl, signal, shouldStop: () => blockError(reader) });
+    const result = await downloadPendingMedia({ channelIds, urlKeys, limit: 200, refreshUrl: firstBatchOnly ? null : refreshUrl, signal, shouldStop: () => blockError(reader) });
     totals.done += result.done;
     totals.failed += result.failed;
     totals.tooLarge += result.tooLarge;

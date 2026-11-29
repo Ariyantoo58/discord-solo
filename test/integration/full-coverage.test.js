@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { migrate } from "../../src/db/migrate.js";
 import { q } from "../../src/db/pool.js";
 import { startFakeDiscord } from "../fake-discord/index.mjs";
+import { historyDouble } from "./browser-history-double.js";
 import { asGateway, loginFake, startHarness, waitUntil } from "./harness.js";
 import { recreateTestDb } from "./test-db.js";
 
@@ -39,6 +40,7 @@ beforeAll(async () => {
   const token = await loginFake(fake);
   // big servers are not this file's subject: their pass waits an hour
   h = await startHarness({ fake, token, appOptions: { bigServerOptions: { timings: { firstDelayMinMs: 3_600_000, firstDelayMaxMs: 3_600_000 } } } });
+  h.app.exporter.history = historyDouble((path, query, signal) => h.app.session.reader.get(path, query, { signal, budget: "export" }));
   await h.connect();
 });
 
@@ -211,8 +213,9 @@ describe("R2: an honest export estimate", () => {
     // a previous export left #long-history's 3,000 messages in the DB: its pages are known now
     const job = await h.app.exporter.create({ scope: "all", servers: "selected", guildIds: [ids.guildSmall], includeDms: false, includeMedia: false, confirm: true });
     await waitUntil(async () => ["done", "failed"].includes((await h.app.exporter.get(job.id)).status), { timeoutMs: 180_000, label: "export done" });
+    expect((await h.app.exporter.get(job.id)).status).toBe("done");
     const estimate = await h.app.exporter.estimate({ scope: "all", servers: "all", includeDms: true, includeMedia: true });
-    expect(estimate.calls?.likely).toBeGreaterThanOrEqual(30 + estimate.channels); // 3000 / 100 pages for #long-history alone
+    expect(estimate.calls?.likely).toBeGreaterThanOrEqual(60 + estimate.channels); // 3,000 messages at 50 per page for #long-history
     expect(estimate.calls.likely).toBeGreaterThan(estimate.calls.min);
     expect(estimate.messages.known).toBeGreaterThanOrEqual(3000);
     expect(estimate.media.likely).toBeGreaterThanOrEqual(estimate.media.known);

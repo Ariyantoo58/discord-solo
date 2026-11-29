@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errorText } from "../api";
+import { EmptyState, Icon, SectionHeading } from "../components/Ui";
 import { clock, fmtTime } from "../format";
 import type { Lead, Status } from "../types";
 import { socket } from "../ws";
@@ -70,7 +71,7 @@ function LeadCard({ lead, onUpdate }: { lead: Lead; onUpdate: (l: Lead) => void 
 	return (
 		<li className={`lead ${lead.status}`} data-testid="lead" data-verdict={lead.verdict || ""} data-state={lead.state} data-id={lead.id}>
 			<div className="row between">
-				<div className="row gap">
+				<div className="row gap wrap">
 					{lead.verdict === "approved" && lead.tier && <span className={`tier t${lead.tier}`}>{lead.tier === 4 ? "EMBER" : `T${lead.tier}`}</span>}
 					{lead.verdict === "rejected" && <span className="tag bad">ditolak</span>}
 					{lead.state !== "judged" && <span className="tag">{lead.state === "failed" ? "gagal" : "antri"}</span>}
@@ -95,12 +96,12 @@ function LeadCard({ lead, onUpdate }: { lead: Lead; onUpdate: (l: Lead) => void 
 			{open && <pre className="lead-body">{lead.body}</pre>}
 			{error && <p className="notice bad small">{error}</p>}
 			<div className="row gap wrap">
-				<button className="btn ghost small" type="button" onClick={() => setOpen((v) => !v)}>
+				<button className="btn ghost small" type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
 					{open ? "Tutup isi" : "Lihat isi"}
 				</button>
 				{lead.url && (
 					<a className="btn ghost small" href={lead.url} target="_blank" rel="noopener noreferrer">
-						Buka di Discord
+						<Icon name="external" /> Buka di Discord
 					</a>
 				)}
 				{lead.status !== "contacted" && (
@@ -123,9 +124,6 @@ function LeadCard({ lead, onUpdate }: { lead: Lead; onUpdate: (l: Lead) => void 
 						Coba lagi
 					</button>
 				)}
-				<button className="btn ghost small" type="button" disabled title="Segera: kirim ke Truck">
-					Kirim ke Truck
-				</button>
 			</div>
 		</li>
 	);
@@ -136,14 +134,18 @@ export function LeadsPage({ status, refresh }: { status: Status | null; refresh?
 	const [statusFilter, setStatusFilter] = useState<"" | Lead["status"]>("");
 	const [items, setItems] = useState<Lead[]>([]);
 	const [counts, setCounts] = useState<Counts | null>(null);
+	const [loadError, setLoadError] = useState<string | null>(null);
 
 	const load = useCallback(
 		async (background = false) => {
 			const qs = new URLSearchParams({ view, limit: "100", ...(statusFilter ? { status: statusFilter } : {}) });
-			const r = await api<{ items: Lead[]; counts: Counts }>(`/leads?${qs}`, { background }).catch(() => null);
-			if (r) {
+			try {
+				const r = await api<{ items: Lead[]; counts: Counts }>(`/leads?${qs}`, { background });
 				setItems(r.items);
 				setCounts(r.counts);
+				setLoadError(null);
+			} catch (e) {
+				setLoadError(errorText(e));
 			}
 		},
 		[view, statusFilter],
@@ -179,14 +181,12 @@ export function LeadsPage({ status, refresh }: { status: Status | null; refresh?
 		<div className="stack">
 			<section className="card">
 				<div className="row between wrap">
-					<h2>Leads</h2>
-					<div className="muted small">
-						Filter {status?.leadFilter.version || "-"} · model {status?.leadFilter.model || "-"} · effort {status?.leadFilter.effort || "-"}
-					</div>
+					<SectionHeading icon="leads" title="Kotak masuk leads" />
+					<a href="#/live" className="btn ghost"><Icon name="live" /> Atur sumber leads</a>
 				</div>
 				{!aiReady && (
 					<p className="notice warn" data-testid="ai-missing">
-						AI belum tersambung. Post dari channel yang dipantau tetap dicatat dan menunggu; isi AI di Pengaturan.
+						AI belum tersambung. Post baru masuk antrean. <a href="#/pengaturan">Atur layanan AI</a>
 					</p>
 				)}
 				{aiReady && !aiReachable && (
@@ -211,12 +211,11 @@ export function LeadsPage({ status, refresh }: { status: Status | null; refresh?
 						ada percobaan yang hangus.
 					</p>
 				)}
-				<p className="muted small">Post baru di channel atau DM yang dipantau (centang "leads") dinilai oleh filter lead yang sama dengan jala. Filter AI buatan sendiri ada di tab Filter AI.</p>
-				<div className="row gap wrap">
+				<div className="row gap wrap list-toolbar">
 					<div className="seg" role="group" aria-label="Tampilan">
 						{VIEWS.map(([v, label]) => (
-							<button key={v} type="button" className={view === v ? "active" : ""} onClick={() => setView(v)} data-testid={`view-${v}`}>
-								{label} {counts ? `(${counts[v]})` : ""}
+							<button key={v} type="button" aria-pressed={view === v} className={view === v ? "active" : ""} onClick={() => setView(v)} data-testid={`view-${v}`}>
+								{label}{counts && <span className="seg-count">{counts[v]}</span>}
 							</button>
 						))}
 					</div>
@@ -227,16 +226,21 @@ export function LeadsPage({ status, refresh }: { status: Status | null; refresh?
 						<option value="ignored">Diabaikan</option>
 					</select>
 				</div>
-			</section>
-			<section className="card">
+				{loadError && <p className="notice bad" role="alert">{loadError} <button className="text-button" type="button" onClick={() => void load()}>Coba lagi</button></p>}
 				{items.length === 0 ? (
-					<p className="muted">Belum ada.</p>
+					!loadError && (counts ? <EmptyState icon="leads" title="Belum ada leads di tampilan ini">Aktifkan leads pada channel atau DM di halaman Live.</EmptyState> : <p className="muted" role="status">Memuat leads…</p>)
 				) : (
 					<ul className="leads" data-testid="leads">
 						{items.map((l) => (
 							<LeadCard key={l.id} lead={l} onUpdate={(u) => setItems((prev) => prev.map((p) => (p.id === u.id ? u : p)))} />
 						))}
 					</ul>
+				)}
+				{status?.leadFilter.version && (
+					<details className="technical-details">
+						<summary>Detail filter lead</summary>
+						<p className="muted small">Versi {status.leadFilter.version} · {status.leadFilter.model} · tingkat penalaran {status.leadFilter.effort}</p>
+					</details>
 				)}
 			</section>
 		</div>

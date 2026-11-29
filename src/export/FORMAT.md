@@ -30,7 +30,7 @@ Media paths always match `^media/[0-9a-f]{2}/[0-9a-f]{64}\.[a-z0-9]{1,8}$`; anyt
   "app": { "name": "Discord Solo", "version": "0.1.0" },
   "generatedAt": "2026-11-19T10:00:00.000Z",
   "account": { "id": "1", "username": "solo", "globalName": "Solo" , "avatar": "media/ab/<sha>.png" },  // avatar may be null
-  "options": { "scope": "all", "from": null, "to": null, "includeMedia": true, "guildIds": null },   // scope "all" | "range"
+  "options": { "scope": "all", "from": null, "to": null, "includeMedia": true, "guildIds": null },   // scope "all" | "range" | "latest"
   "counts": { "guilds": 3, "channels": 40, "threads": 30, "dms": 5, "messages": 12345, "media": 300, "mediaSkipped": 2, "users": 200 },
   "pageSize": 500,
   "dms": [

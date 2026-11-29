@@ -56,6 +56,7 @@ function load() {
     o.replace(/\/+$/, "")
   );
 
+  const conversationDelayMaxMs = int("EXPORT_CONVERSATION_DELAY_MAX_MS", testMode ? 0 : 5_000, { min: 0, max: 600_000 });
   return Object.freeze({
     testMode,
     host,
@@ -140,9 +141,9 @@ function load() {
     reader: Object.freeze({
       minIntervalMs: int("READER_MIN_INTERVAL_MS", 900, { min: 0 }),
       jitterMs: int("READER_JITTER_MS", 600, { min: 0 }),
-      pauseEvery: int("READER_PAUSE_EVERY", 40, { min: 0 }),
-      pauseMinMs: int("READER_PAUSE_MIN_MS", 4000, { min: 0 }),
-      pauseMaxMs: int("READER_PAUSE_MAX_MS", 8000, { min: 0 }),
+      pauseEvery: int("READER_PAUSE_EVERY", 20, { min: 0 }),
+      pauseMinMs: int("READER_PAUSE_MIN_MS", 60_000, { min: 0 }),
+      pauseMaxMs: int("READER_PAUSE_MAX_MS", 120_000, { min: 0 }),
       timeoutMs: int("READER_TIMEOUT_MS", 30_000, { min: 1000 }),
       maxRetries: int("READER_MAX_RETRIES", 5, { min: 0, max: 20 }),
       // B6: this many 403 answers in a row (different channels: a channel is never re-read after a 403) = Discord is
@@ -188,8 +189,10 @@ function load() {
     exporter: Object.freeze({
       pageSize: int("EXPORT_PAGE_SIZE", 500, { min: 50, max: 5000 }),
       minFreeBytes: int("EXPORT_MIN_FREE_BYTES", 2 * 1024 * 1024 * 1024, { min: 0 }),
-      // B6: the default scope = DMs of the last N days; servers and full history are an explicit choice.
-      defaultDays: int("EXPORT_DEFAULT_DAYS", 30, { min: 1, max: 3650 }),
+      // Default length of the optional recent-days scope.
+      defaultDays: int("EXPORT_DEFAULT_DAYS", 7, { min: 1, max: 3650 }),
+      conversationDelayMinMs: int("EXPORT_CONVERSATION_DELAY_MIN_MS", Math.min(2_000, conversationDelayMaxMs), { min: 0, max: conversationDelayMaxMs }),
+      conversationDelayMaxMs,
     }),
     ai: Object.freeze({
       baseUrl: str("AI_BASE_URL", "").replace(/\/+$/, ""),

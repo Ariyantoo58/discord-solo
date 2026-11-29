@@ -11,8 +11,9 @@ import log from "../log.js";
 import { STORE_ALL_SINCE_SETTING } from "../monitor/catchup.js";
 import { getAccount } from "../store/discord-store.js";
 import { getSetting } from "../store/settings.js";
+import { BrowserExportHistory } from "./browser-history.js";
 import { buildArchive } from "./build.js";
-import { blockError, ExportAborted, estimateExport, mediaPhase, messagesPhase, paceMsOf, snapshotPhase, threadsPhase } from "./harvest.js";
+import { blockError, ExportAborted, estimateExport, mediaPhase, messagesPhase, paceMsOf, pruneVoiceCursors, snapshotPhase, threadsPhase } from "./harvest.js";
 
 const xlog = log.child("[export-runner]");
 const PHASES = ["snapshot", "threads", "messages", "media", "build"];
@@ -25,9 +26,8 @@ export const CONFIRM_ABOVE_DAYS = 90;
 const bad = (code) => Object.assign(new Error(code), { status: 400, code });
 
 /**
- * B6 (2026-11-24): the default is SMALL = the DMs of the last N days (EXPORT_DEFAULT_DAYS, 30). Servers and the full
- * history are an explicit choice: scope "all" and servers "all" need confirm: true.
- *   scope:   "recent" (default, `days`) | "range" (`from` / `to`) | "all" (full history, confirm)
+ * The default reads the first batch of each DM. Servers and full history are explicit choices.
+ *   scope:   "latest" (default) | "recent" (`days`) | "range" (`from` / `to`) | "all" (full history, confirm)
  *   servers: "none" (default) | "selected" (`guildIds`) | "all" (confirm)
  */
 export function validateOptions(input = {}, { now = Date.now() } = {}) {
@@ -41,8 +41,8 @@ export function validateOptions(input = {}, { now = Date.now() } = {}) {
     if (Number.isNaN(d.getTime()) || d.getFullYear() < 2015 || d.getFullYear() > 2100) throw bad(`invalid_${name}`);
     return d.toISOString();
   };
-  const scope = input.scope ?? "recent";
-  if (!["recent", "range", "all"].includes(scope)) throw bad("invalid_scope");
+  const scope = input.scope ?? (input.days != null ? "recent" : "latest");
+  if (!["latest", "recent", "range", "all"].includes(scope)) throw bad("invalid_scope");
   out.scope = scope;
   if (scope === "recent") {
     const days = Number(input.days ?? config.exporter.defaultDays);
@@ -61,7 +61,7 @@ export function validateOptions(input = {}, { now = Date.now() } = {}) {
     if (out.from && Date.parse(out.to || new Date(now).toISOString()) - Date.parse(out.from) > CONFIRM_ABOVE_DAYS * 86_400_000 && input.confirm !== true) {
       throw bad("confirm_required");
     }
-  } else if (input.confirm !== true) {
+  } else if (scope === "all" && input.confirm !== true) {
     throw bad("confirm_required");
   }
   const servers = input.servers ?? (Array.isArray(input.guildIds) ? "selected" : "none");
@@ -80,18 +80,21 @@ export function validateOptions(input = {}, { now = Date.now() } = {}) {
 }
 
 export class ExportRunner {
-  constructor({ session, hub }) {
+  constructor({ session, hub, history = new BrowserExportHistory({ browser: session.browser, reader: session.reader }) }) {
     this.session = session;
     this.hub = hub;
+    this.history = history;
     this.current = null; // { id, controller }
     this._kicking = false;
     this._shuttingDown = false;
     this._runPromise = null;
+    this._wakeTimer = null;
   }
 
   /** App shutdown (B2): stop the running job WITHOUT marking it cancelled; the next start resumes it. */
   async shutdown({ timeoutMs = 5_000 } = {}) {
     this._shuttingDown = true;
+    clearTimeout(this._wakeTimer);
     if (!this.current) return;
     this.current.controller.abort();
     await Promise.race([this._runPromise?.catch(() => {}), new Promise((r) => setTimeout(r, timeoutMs).unref())]);
@@ -217,6 +220,7 @@ export class ExportRunner {
 
   kick() {
     if (this.current || this._kicking || this._shuttingDown) return;
+    clearTimeout(this._wakeTimer);
     this._kicking = true;
     setImmediate(async () => {
       try {
@@ -237,10 +241,13 @@ export class ExportRunner {
       }
       if (!this.current && !this._shuttingDown && !this.session?.reader?.blocked) {
         const { rows } = await q(
-          `SELECT 1 FROM export_job WHERE status = 'queued'
-              AND (progress->>'retryAt' IS NULL OR (progress->>'retryAt')::timestamptz <= now()) LIMIT 1`
+          `SELECT (progress->>'retryAt')::timestamptz AS retry_at FROM export_job WHERE status = 'queued'
+            ORDER BY retry_at NULLS FIRST LIMIT 1`
         ).catch(() => ({ rows: [] }));
-        if (rows.length) this.kick();
+        if (!rows.length || this._shuttingDown || this._kicking) return;
+        const wait = Number(rows[0].retry_at) - Date.now();
+        if (wait > 0) this._wakeTimer = setTimeout(() => this.kick(), Math.min(wait + 50, 2_147_483_647)).unref();
+        else this.kick();
       }
     });
   }
@@ -255,9 +262,11 @@ export class ExportRunner {
       const account = await getAccount();
       if (!account.discord_user_id) throw Object.assign(new Error("account_not_connected"), { code: "account_not_connected" });
       const reader = this.session.reader;
-      const ctx = { reader, signal: controller.signal, progress, accountId: account.discord_user_id };
+      const ctx = { reader, history: this.history, signal: controller.signal, progress, accountId: account.discord_user_id };
       const startAt = Math.max(0, PHASES.indexOf(job.phase || "snapshot"));
+      await pruneVoiceCursors(job, progress);
       for (const phase of PHASES.slice(startAt)) {
+        if (phase === "threads" && job.options.scope === "latest") continue;
         if (controller.signal.aborted) throw new ExportAborted();
         // B6: nothing continues (not even the build of a ZIP that would be called "done") while Discord refuses the account.
         const blocked = blockError(reader);
@@ -265,13 +274,24 @@ export class ExportRunner {
         if (phase !== "build" && this.session.state !== "connected") {
           await this._waitConnected(controller.signal);
         }
-        await q("UPDATE export_job SET phase = $2, updated_at = now() WHERE id = $1", [id, phase]);
+        if (phase === "messages" && job.options.scope !== "latest" && !job.options.historyUntil) {
+          job.options.historyUntil = new Date().toISOString();
+          await q("UPDATE export_job SET phase = $2, options = $3, updated_at = now() WHERE id = $1", [id, phase, JSON.stringify(job.options)]);
+        } else {
+          await q("UPDATE export_job SET phase = $2, updated_at = now() WHERE id = $1", [id, phase]);
+        }
         progress.set({ phase });
         await progress.flush();
         progress.set({ retryAt: null });
         if (phase === "snapshot") await snapshotPhase(job, ctx);
         else if (phase === "threads") await threadsPhase(job, ctx);
-        else if (phase === "messages") await messagesPhase(job, ctx);
+        else if (phase === "messages") {
+          try {
+            await messagesPhase(job, ctx);
+          } finally {
+            await this.history.close().catch((error) => xlog.warn("could not close export tab", { error }));
+          }
+        }
         else if (phase === "media") await mediaPhase(job, ctx);
         if (phase !== "build") progress.set({ autoRetries: 0, pausedFor: null }); // a phase finished: progress was made
         else if (phase === "build") {
@@ -295,15 +315,13 @@ export class ExportRunner {
       }
       const cancelled = error instanceof ExportAborted || error?.code === "cancelled" || controller.signal.aborted;
       const code = cancelled ? "cancelled" : error?.code || "export_failed";
-      if (!cancelled && code === "read_budget") {
-        // B6: the export used its read budget for this hour / day: a long break, then it continues by itself.
+      if (!cancelled && (code === "read_budget" || code === "browser_rate_limited")) {
         const resumeAt = Date.parse(error?.detail || "") || Date.now() + 60 * 60_000;
-        const retryAt = new Date(resumeAt + 5_000).toISOString();
-        xlog.info("export paused: Discord read budget reached", { id, retryAt });
-        progress.set({ retryAt, pausedFor: "read_budget", lastTransient: code });
+        const retryAt = new Date(resumeAt + (code === "read_budget" ? 5000 : 0)).toISOString();
+        xlog.info("export paused before its next Discord read", { id, code, retryAt });
+        progress.set({ retryAt, pausedFor: code, lastTransient: code });
         await progress.flush();
         await q("UPDATE export_job SET status = 'queued', updated_at = now() WHERE id = $1", [id]);
-        setTimeout(() => this.kick(), Math.max(1000, resumeAt + 6_000 - Date.now())).unref();
         return;
       }
       const retries = Number(progress.get("autoRetries") || 0);
@@ -315,7 +333,6 @@ export class ExportRunner {
         progress.set({ autoRetries: retries + 1, lastTransient: code, retryAt });
         await progress.flush();
         await q("UPDATE export_job SET status = 'queued', updated_at = now() WHERE id = $1", [id]);
-        setTimeout(() => this.kick(), 61_000).unref();
         return;
       }
       if (!cancelled) xlog.error("export failed", { id, error });

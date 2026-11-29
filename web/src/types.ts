@@ -158,6 +158,7 @@ export interface LeadsStatus {
 }
 
 export interface ExportEstimate {
+	messageLimit?: number;
 	dms: number;
 	channels: number;
 	noAccess: number;
@@ -222,7 +223,7 @@ export interface ExportJob {
 	status: "queued" | "running" | "done" | "failed" | "cancelled";
 	phase: string | null;
 	options: {
-		scope?: "recent" | "range" | "all";
+		scope?: "latest" | "recent" | "range" | "all";
 		days?: number;
 		servers?: "none" | "selected" | "all";
 		from?: string | null;
@@ -247,6 +248,8 @@ export interface ExportJob {
 		error?: string | null;
 		flag?: { kind: string | null; status: number | null; discordCode: number | null };
 		pausedFor?: string | null;
+		incompleteChannels?: number;
+		incompleteNames?: string[];
 		retryAt?: string | null;
 		counts?: Record<string, number>;
 		reader?: { requests: number; rateLimited: number };

@@ -383,12 +383,13 @@ export async function queueMedia(items) {
  * thrown after the workers end. A flag answer to an expired-link refresh stops the same way instead of being taken
  * for "no fresh link".
  */
-export async function downloadPendingMedia({ channelIds = null, limit = 1000, concurrency = config.media.concurrency, refreshUrl = null, signal, onItem, shouldStop = () => null } = {}) {
+export async function downloadPendingMedia({ channelIds = null, urlKeys = null, limit = 1000, concurrency = config.media.concurrency, refreshUrl = null, signal, onItem, shouldStop = () => null } = {}) {
+  const selection = urlKeys ? "AND url_key = ANY($2::text[])" : channelIds ? "AND (channel_id = ANY($2::bigint[]) OR kind IN ('avatar', 'icon'))" : "";
   const { rows } = await q(
     `SELECT id, url, kind, filename, channel_id::text, message_id::text, attempts FROM media
-      WHERE status = 'pending' ${channelIds ? "AND (channel_id = ANY($2::bigint[]) OR kind IN ('avatar', 'icon'))" : ""}
+      WHERE status = 'pending' ${selection}
       ORDER BY id LIMIT $1`,
-    channelIds ? [limit, channelIds] : [limit]
+    selection ? [limit, urlKeys ?? channelIds] : [limit]
   );
   const counts = { done: 0, failed: 0, tooLarge: 0, blocked: 0 };
   let index = 0;

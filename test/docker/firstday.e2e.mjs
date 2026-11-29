@@ -5,7 +5,7 @@
 //   login; Discord lands on /quest-home (B1)                    3 monitoring runs
 //   4 Discord unreachable for 75 s -> "Terputus, mencoba lagi..." -> recovers by itself, a DM sent after arrives (B3)
 //   5 watch #jobs with leads ticked (warning shown), #general without; the AI cap (2/hour here) is hit (B4)
-//   6 a small export (default: DMs, 30 days) stops on a fake 40002; the owner checks + lifts it; resume -> done (B6)
+//   6 the dashboard opens with a 7-day window selected, then a first-batch export stops on a fake 40002 and resumes (B6)
 //   7 the big-export confirm (full history + all servers) is shown and can be cancelled (B6)
 //   8 the app opened at a wrong address shows the help page (B5)
 //   9 docker compose up --force-recreate with Chrome running -> everything still works, no new login (B2)
@@ -201,14 +201,16 @@ try {
   });
 
   // 6 ---------------------------------------------------------------------------------------------------------------
-  await check.step("6. B6: the default export (DMs, 30 days) stops at once on a fake 40002; owner lifts it; resume -> done", async () => {
+  await check.step("6. B6: the first DM batches stop at once on a fake 40002; owner lifts it; resume -> done", async () => {
     await page.goto(`${APP}/#/export`);
     await page.waitForSelector('[data-testid="btn-export"]');
-    if (!(await page.isChecked('[data-testid="scope-recent"]'))) throw new Error("default is not the recent window");
+    if (!(await page.isChecked('[data-testid="scope-recent"]'))) throw new Error("the recent window is not selected by default");
+    if (await page.getByRole("spinbutton", { name: "Jumlah hari" }).inputValue() !== "7") throw new Error("the default window is not seven days");
     if (!(await page.isChecked('[data-testid="servers-none"]'))) throw new Error("servers selected by default");
     const hint = await page.textContent('[data-testid="export-hint"]');
     if (/aman untuk akun/i.test(hint) || !/risiko/i.test(hint)) throw new Error(`hint: ${hint}`);
     await shot("11-export-defaults");
+    await page.check('[data-testid="scope-latest"]');
     await fakeControl("restrict", { mode: "40002", after: 2 });
     await page.click('[data-testid="btn-export"]');
     await page.waitForSelector('[data-testid="export-job"][data-status="failed"]', { timeout: 120_000 });

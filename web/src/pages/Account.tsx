@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errorText } from "../api";
 import { LoginScreencast } from "../components/LoginScreencast";
+import { EmptyState, Icon, SectionHeading } from "../components/Ui";
 import { ago, bytes, clock, connectionLabel, fmtTime, num, STATE_LABEL, STATE_TONE } from "../format";
 import type { Status } from "../types";
 
@@ -45,7 +46,7 @@ function StorageCard({ status }: { status: Status }) {
 	if (!s) return null;
 	return (
 		<section className="card" data-testid="storage-card">
-			<h2>Penyimpanan</h2>
+			<SectionHeading icon="storage" title="Penyimpanan" />
 			{s.state !== "ok" && (
 				<p className="notice bad" data-testid="storage-state">
 					{s.state === "stop"
@@ -93,7 +94,7 @@ function MonitorCard({ status }: { status: Status }) {
 	const budget = status.readBudget;
 	return (
 		<section className="card" data-testid="monitor-card">
-			<h2>Pantauan</h2>
+			<SectionHeading icon="live" title="Status pantauan" />
 			<dl className="kv">
 				<dt>Server besar</dt>
 				<dd data-testid="big-servers">
@@ -163,38 +164,40 @@ export function AccountPage({ status, refresh }: { status: Status | null; refres
 		}
 	};
 
-	if (!status) return <p className="muted">Memuat status...</p>;
+	if (!status) return <p className="muted" role="status">Memuat status akun…</p>;
 	const c = status.connection;
 	const g = c.gateway;
 	const acc = status.account;
 	const connected = c.state === "connected";
 	const wantsRunning = c.desired === "running";
 	const waiting = wantsRunning && (c.state === "offline" || c.state === "error");
+	const needsLogin = !acc.discordUserId || c.state === "login_required" || c.state === "wrong_account";
 	const block = status.readerBlock;
 
 	return (
-		<div className="grid">
-			<section className="card">
-				<h2>Akun Discord</h2>
+		<div className="grid account-grid">
+			<section className="card account-primary">
+				<SectionHeading icon="account" title="Koneksi akun" />
 				{acc.discordUserId ? (
 					<div className="account-row">
 						<div className="avatar-fallback" aria-hidden="true">
 							{(acc.globalName || acc.username || "?").slice(0, 1).toUpperCase()}
 						</div>
 						<div>
-							<div className="strong" data-testid="account-name">
+							<div className="account-name" data-testid="account-name">
 								{acc.globalName || acc.username}
 							</div>
-							<div className="muted">@{acc.username} · id {acc.discordUserId}</div>
-							<div className="muted small">Login terakhir {fmtTime(acc.lastLoginAt)}</div>
+							<div className="muted small">@{acc.username} · ID {acc.discordUserId}</div>
 						</div>
 					</div>
 				) : (
 					<p className="muted">Belum ada akun Discord yang tersambung.</p>
 				)}
-				<div className={`pill big ${STATE_TONE[c.state] || "idle"}`} data-testid="account-state" data-state={c.state}>
-					<span className="dot" />
-					{connectionLabel(c)}
+				<div className="row gap wrap account-status">
+					<span className={`pill ${STATE_TONE[c.state] || "idle"}`} data-testid="account-state" data-state={c.state}>
+						<span className="dot" />{connectionLabel(c)}
+					</span>
+					{acc.lastLoginAt && <span className="muted small">Login terakhir {fmtTime(acc.lastLoginAt)}</span>}
 				</div>
 				{c.state === "login_required" && <p className="notice bad">Sesi Discord habis. Klik Login ulang.</p>}
 				{c.state === "wrong_account" && c.wrongAccount && (
@@ -220,12 +223,12 @@ export function AccountPage({ status, refresh }: { status: Status | null; refres
 					</p>
 				)}
 				{error && <p className="notice bad">{error}</p>}
-				<div className="row gap">
-					<button className="btn primary" type="button" onClick={() => setShowLogin(true)} disabled={busy || c.state === "logging_in"} data-testid="btn-login">
+				<div className="row gap wrap account-actions">
+					<button className={`btn ${needsLogin ? "primary" : ""}`} type="button" onClick={() => setShowLogin(true)} disabled={busy || c.state === "logging_in"} data-testid="btn-login">
 						{acc.discordUserId ? "Login ulang" : "Hubungkan akun Discord"}
 					</button>
 					{acc.discordUserId && !wantsRunning && (
-						<button className="btn" type="button" onClick={() => act("/discord/realtime/start")} disabled={busy} data-testid="btn-start">
+						<button className={`btn ${needsLogin ? "" : "primary"}`} type="button" onClick={() => act("/discord/realtime/start")} disabled={busy} data-testid="btn-start">
 							Mulai pantau
 						</button>
 					)}
@@ -236,15 +239,24 @@ export function AccountPage({ status, refresh }: { status: Status | null; refres
 					)}
 					{wantsRunning && (
 						<button className="btn ghost" type="button" onClick={() => act("/discord/realtime/stop")} disabled={busy} data-testid="btn-stop">
-							Stop
+							Hentikan pantauan
 						</button>
 					)}
 				</div>
-				<p className="hint">Hanya membaca: app ini tidak pernah mengirim pesan atau reaksi ke Discord.</p>
+			</section>
+
+			<section className="card account-overview">
+				<SectionHeading icon="chat" title="Ringkasan data" />
+				<dl className="account-metrics">
+					<div><dt>Pesan tersimpan</dt><dd>{num(status.counts.messages)}</dd></div>
+					<div><dt>Server</dt><dd data-testid="guild-count">{num(status.counts.guilds)}{status.counts.guilds_lost ? <small>{num(status.counts.guilds_lost)} hilang</small> : null}</dd></div>
+					<div><dt>DM</dt><dd>{num(status.counts.dms)}</dd></div>
+				</dl>
+				<a className="btn ghost" href="#/live"><Icon name="live" /> Buka pantauan <Icon name="arrow" /></a>
 			</section>
 
 			<section className="card">
-				<h2>Kesehatan</h2>
+				<SectionHeading icon="check" title="Kondisi koneksi" />
 				{block && (
 					<div className="notice bad" data-testid="reader-block">
 						<p>
@@ -258,11 +270,11 @@ export function AccountPage({ status, refresh }: { status: Status | null; refres
 					</div>
 				)}
 				<dl className="kv" data-testid="health">
-					<dt>Gateway</dt>
+					<dt>Koneksi Discord</dt>
 					<dd>{g ? (g.healthy ? "sehat" : g.phase === "offline" ? "terputus" : g.phase) : "-"}</dd>
 					<dt>Tersambung sejak</dt>
 					<dd>{g?.lastConnectedAt ? fmtTime(g.lastConnectedAt) : "-"}</dd>
-					<dt>Event terakhir</dt>
+					<dt>Aktivitas terakhir</dt>
 					<dd data-testid="last-event">{status.lastEventAt ? ago(status.lastEventAt) : g?.lastDispatchAt ? ago(g.lastDispatchAt) : "-"}</dd>
 					<dt>READY / RESUMED</dt>
 					<dd>
@@ -273,21 +285,14 @@ export function AccountPage({ status, refresh }: { status: Status | null; refres
 					<dd>{g ? `${g.disconnects} / ${g.reloads} / ${g.recreates}` : "-"}</dd>
 					<dt>Internet putus</dt>
 					<dd>{g ? `${g.outages || 0}x` : "-"}</dd>
-					<dt>Server</dt>
-					<dd data-testid="guild-count">
-						{status.counts.guilds}
-						{status.counts.guilds_lost ? ` · ${status.counts.guilds_lost} hilang` : ""}
-					</dd>
-					<dt>DM / channel</dt>
+					<dt>Channel</dt>
 					<dd>
-						{status.counts.dms} / {status.counts.channels}
+						{status.counts.channels}
 						{status.counts.dm_requests ? ` · ${status.counts.dm_requests} permintaan pesan` : ""}
 					</dd>
 					<dt>Teman</dt>
 					<dd>{status.counts.friends}</dd>
-					<dt>Pesan tersimpan</dt>
-					<dd>{status.counts.messages.toLocaleString("id-ID")}</dd>
-					<dt>Backfill</dt>
+					<dt>Pesan yang disusul</dt>
 					<dd>
 						{status.backfill.runs ? `${status.backfill.stored} pesan tersusul (${ago(status.backfill.lastAt)})` : "-"}
 					</dd>
@@ -299,9 +304,9 @@ export function AccountPage({ status, refresh }: { status: Status | null; refres
 			<MonitorCard status={status} />
 
 			<section className="card">
-				<h2>Server hilang</h2>
+				<SectionHeading icon="server" title="Server yang hilang" />
 				{status.lostGuilds.length === 0 ? (
-					<p className="muted">Tidak ada.</p>
+					<p className="muted">Semua server masih terdaftar.</p>
 				) : (
 					<ul className="list" data-testid="lost-guilds">
 						{status.lostGuilds.map((g) => (
@@ -314,8 +319,9 @@ export function AccountPage({ status, refresh }: { status: Status | null; refres
 			</section>
 
 			<section className="card">
-				<h2>Riwayat</h2>
-				<ul className="list small" data-testid="health-events">
+				<SectionHeading icon="clock" title="Riwayat koneksi" />
+				{events.length === 0 && <EmptyState icon="clock" title="Belum ada aktivitas koneksi" />}
+				<ul className="list health-events small" data-testid="health-events">
 					{events.map((ev) => (
 						<li key={ev.id}>
 							<span className="muted">{fmtTime(ev.at)}</span> {EVENT_TEXT[ev.kind]?.(ev.detail || {}) || ev.kind}

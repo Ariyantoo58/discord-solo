@@ -9,6 +9,7 @@
 // the owner has looked at the account and lifts it: JSON codes 40001 / 40002 / 40003, a captcha demand, a 403 or 429
 // that is not Discord JSON (a Cloudflare block page), or READER_MAX_CONSECUTIVE_403 403s in a row. 401 stays "login
 // required" (the session expired), as before.
+import { setTimeout as sleepWithSignal } from "node:timers/promises";
 import config from "../config.js";
 import log from "../log.js";
 
@@ -110,6 +111,7 @@ export class DiscordReader {
     this._queue = Promise.resolve();
     this._lastAt = 0;
     this._count = 0;
+    this._periodicPauseUntil = 0;
     this._blockedUntil = 0;
     this.stats = { requests: 0, rateLimited: 0, errors: 0, lastAt: null, consecutive403: 0 };
     this.onUnauthorized = null;
@@ -258,7 +260,7 @@ export class DiscordReader {
   _block(flag, { status, discordCode, path }) {
     // recentChannels: the channels of the run of 403s that led here (they looked like "no access" one by one; the
     // export re-reads them on a resume).
-    const channel = /^\/api\/v9\/channels\/(\d+)\//.exec(path || "")?.[1] || null;
+    const channel = /^\/api\/v\d+\/channels\/(\d+)(?:\/|$)/.exec(path || "")?.[1] || null;
     const recentChannels = [...new Set([...this._recent403, channel].filter(Boolean))].slice(-50);
     this.blocked = { code: flag.code, kind: flag.kind, status, discordCode: discordCode ?? null, path, at: new Date().toISOString(), recentChannels };
     this.lastBlock = this.blocked;
@@ -274,43 +276,82 @@ export class DiscordReader {
   /** Queue one GET; resolves { status, data }. 4xx answers resolve too (callers decide); 401 also fires onUnauthorized. */
   get(path, query = {}, { signal, budget = null } = {}) {
     const apiPath = buildApiPath(path, query); // validate before queueing
-    if (this.blocked) {
-      // B6: nothing is even queued while Discord refuses the account.
-      return Promise.reject(new ReaderError(this.blocked.code, { status: this.blocked.status, discordCode: this.blocked.discordCode, detail: this.blocked.kind }));
+    return this._enqueue(() => this._request(apiPath, signal, budget));
+  }
+
+  /** Account for a GET made by Discord Web. `send` forwards that request and observes its response. */
+  browserHistoryRequest(path, send, { signal } = {}) {
+    if (!/^\/api\/v\d+\/channels\/\d{1,25}(?:\/messages)?$/.test(path)) {
+      return Promise.reject(new ReaderError("path_not_allowed"));
     }
-    const run = this._queue.then(() => this._request(apiPath, signal, budget));
+    return this._enqueue(async () => {
+      await this._reserve(signal, "export");
+      const response = this._inspectResponse(path, await this._sendRead(send));
+      if (response.status === 429) {
+        throw new ReaderError("browser_rate_limited", { status: 429, detail: new Date(this._blockedUntil).toISOString() });
+      }
+      if (response.status >= 500) throw new ReaderError("history_server_error", { status: response.status });
+      return response;
+    });
+  }
+
+  _enqueue(request) {
+    if (this.blocked) {
+      const { code, status, discordCode, kind } = this.blocked;
+      return Promise.reject(new ReaderError(code, { status, discordCode, detail: kind }));
+    }
+    const run = this._queue.then(request);
     this._queue = run.catch(() => {});
     return run;
   }
 
   async _pace(signal) {
-    const { minIntervalMs, jitterMs, pauseEvery, pauseMinMs, pauseMaxMs } = this.pacing;
-    let wait = Math.max(0, this._lastAt + minIntervalMs + Math.random() * jitterMs - Date.now());
-    if (pauseEvery > 0 && this._count > 0 && this._count % pauseEvery === 0) {
-      wait = Math.max(wait, pauseMinMs + Math.random() * Math.max(0, pauseMaxMs - pauseMinMs));
+    const { minIntervalMs, jitterMs } = this.pacing;
+    const next = Math.max(this._lastAt + minIntervalMs + Math.random() * jitterMs, this._periodicPauseUntil, this._blockedUntil);
+    const wait = next - Date.now();
+    if (wait > 0) {
+      await sleepWithSignal(wait, undefined, { signal }).catch((error) => {
+        if (signal?.aborted) throw new ReaderError("aborted");
+        throw error;
+      });
     }
-    wait = Math.max(wait, this._blockedUntil - Date.now());
-    if (wait > 0) await sleep(wait);
     if (signal?.aborted) throw new ReaderError("aborted");
+  }
+
+  async _reserve(signal, budget) {
+    if (signal?.aborted) throw new ReaderError("aborted");
+    this._throwIfBlocked();
+    await this._pace(signal);
+    this._throwIfBlocked();
+    if (budget !== "export" && budget !== "monitor") return;
+    const usage = this.budgetUsage();
+    const resumeAt = budget === "export" ? usage.resumeAt : usage.monitor.resumeAt;
+    if (resumeAt) throw new ReaderError("read_budget", { detail: new Date(resumeAt).toISOString() });
+    const minute = Math.floor(Date.now() / MINUTE);
+    this._budgetMinutes.set(minute, (this._budgetMinutes.get(minute) || 0) + 1);
+    if (budget === "monitor") this._monitorMinutes.set(minute, (this._monitorMinutes.get(minute) || 0) + 1);
+  }
+
+  async _sendRead(send) {
+    this._lastAt = Date.now();
+    this._count += 1;
+    this.stats.requests += 1;
+    this.stats.lastAt = this._lastAt;
+    try {
+      return await send();
+    } finally {
+      const { pauseEvery, pauseMinMs, pauseMaxMs } = this.pacing;
+      if (pauseEvery > 0 && this._count % pauseEvery === 0) {
+        const pauseMs = pauseMinMs + Math.random() * Math.max(0, pauseMaxMs - pauseMinMs);
+        this._periodicPauseUntil = Date.now() + pauseMs;
+      }
+    }
   }
 
   async _request(apiPath, signal, budget = null) {
     let attempt = 0;
     for (;;) {
-      if (signal?.aborted) throw new ReaderError("aborted");
-      this._throwIfBlocked();
-      await this._pace(signal);
-      this._throwIfBlocked();
-      if (budget === "export" || budget === "monitor") {
-        const usage = this.budgetUsage();
-        const resumeAt = budget === "export" ? usage.resumeAt : usage.monitor.resumeAt;
-        if (resumeAt) {
-          throw new ReaderError("read_budget", { detail: new Date(resumeAt).toISOString() });
-        }
-        const minute = Math.floor(Date.now() / MINUTE);
-        this._budgetMinutes.set(minute, (this._budgetMinutes.get(minute) || 0) + 1);
-        if (budget === "monitor") this._monitorMinutes.set(minute, (this._monitorMinutes.get(minute) || 0) + 1);
-      }
+      await this._reserve(signal, budget);
       const token = this.getToken();
       if (!token) throw new ReaderError("no_token");
       const page = await this.getPage();
@@ -318,13 +359,9 @@ export class DiscordReader {
       const mirrored = this.getClientHeaders() || {};
       const headers = { ...mirrored, authorization: token };
       if (!headers["x-discord-locale"]) headers["x-discord-locale"] = "en-US";
-      this._lastAt = Date.now();
-      this._count += 1;
-      this.stats.requests += 1;
-      this.stats.lastAt = this._lastAt;
       let result;
       try {
-        result = await page.evaluate(
+        result = await this._sendRead(() => page.evaluate(
           async ({ url, headers: h, referrer, timeoutMs }) => {
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -360,7 +397,7 @@ export class DiscordReader {
             referrer: `${this.origin}/channels/@me`,
             timeoutMs: this.pacing.timeoutMs,
           }
-        );
+        ));
       } catch (error) {
         // Page navigating / reloading (gateway recovery) or the fetch aborted: wait and retry.
         attempt += 1;
@@ -372,43 +409,10 @@ export class DiscordReader {
         continue;
       }
 
-      const { status, text, headers: rh } = result;
-      let data = null;
-      try {
-        data = text ? JSON.parse(text) : null;
-      } catch {
-        data = null;
-      }
-      const plainPath = apiPath.split("?")[0];
-      const flag = classifyAccountFlag({ status, data, text });
-      if (flag) throw this._block(flag, { status, discordCode: data?.code ?? null, path: plainPath });
-      const channel403 = status === 403 ? /^\/api\/v9\/channels\/(\d+)\//.exec(plainPath)?.[1] : null;
-      if (status === 403 && channel403 && this._forgiven403.has(channel403)) {
-        // the owner already looked at this one: a plain "no access" answer, not part of a run
-      } else if (status === 403) {
-        this.stats.consecutive403 += 1;
-        if (channel403) this._recent403 = [...this._recent403, channel403].slice(-50);
-        if (this.stats.consecutive403 >= (this.pacing.maxConsecutive403 ?? 5)) {
-          throw this._block({ code: "account_restricted", kind: "consecutive_403" }, { status, discordCode: data?.code ?? null, path: plainPath });
-        }
-      } else if (status < 400 || status === 404) {
-        this.stats.consecutive403 = 0;
-        this._recent403 = [];
-      }
-      // Respect the bucket even on success: no remaining calls -> wait for the reset.
-      const resetAfter = Number(rh["x-ratelimit-reset-after"]);
-      if (rh["x-ratelimit-remaining"] === "0" && Number.isFinite(resetAfter) && resetAfter >= 0) {
-        this._blockedUntil = Math.max(this._blockedUntil, Date.now() + Math.min(resetAfter, 600) * 1000);
-      }
+      const response = this._inspectResponse(apiPath, result);
+      const { status } = response;
       if (status === 429) {
-        attempt += 1;
-        this.stats.rateLimited += 1;
-        const rawRetry = Number(data?.retry_after ?? rh["retry-after"] ?? 5);
-        const retryAfterSec = Number.isFinite(rawRetry) && rawRetry >= 0 ? rawRetry : 5;
-        const waitMs = Math.min(10 * 60_000, Math.max(500, retryAfterSec * 1000 * 1.1 + 250));
-        rlog.warn("rate limited", { waitMs, global: Boolean(data?.global), path: apiPath.split("?")[0] });
-        this._blockedUntil = Date.now() + waitMs;
-        if (attempt > this.pacing.maxRetries + 5) throw new ReaderError("rate_limited", { status });
+        if (++attempt > this.pacing.maxRetries + 5) throw new ReaderError("rate_limited", { status });
         continue;
       }
       if (status >= 500) {
@@ -418,11 +422,47 @@ export class DiscordReader {
         await sleep(Math.min(60_000, 2000 * 2 ** attempt));
         continue;
       }
-      if (status === 401) {
-        this.onUnauthorized?.();
-        throw new ReaderError("unauthorized", { status });
-      }
-      return { status, data, discordCode: data?.code ?? null };
+      return response;
     }
+  }
+
+  _inspectResponse(apiPath, { status, text, headers: rh }) {
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+    const plainPath = apiPath.split("?")[0];
+    const flag = classifyAccountFlag({ status, data, text });
+    if (flag) throw this._block(flag, { status, discordCode: data?.code ?? null, path: plainPath });
+    const channel403 = status === 403 ? /^\/api\/v\d+\/channels\/(\d+)(?:\/|$)/.exec(plainPath)?.[1] : null;
+    if (status === 403 && (!channel403 || !this._forgiven403.has(channel403))) {
+      this.stats.consecutive403 += 1;
+      if (channel403) this._recent403 = [...this._recent403, channel403].slice(-50);
+      if (this.stats.consecutive403 >= (this.pacing.maxConsecutive403 ?? 5)) {
+        throw this._block({ code: "account_restricted", kind: "consecutive_403" }, { status, discordCode: data?.code ?? null, path: plainPath });
+      }
+    } else if (status < 400 || status === 404) {
+      this.stats.consecutive403 = 0;
+      this._recent403 = [];
+    }
+    // Respect the bucket even on success: no remaining calls -> wait for the reset.
+    const resetAfter = Number(rh["x-ratelimit-reset-after"]);
+    if (rh["x-ratelimit-remaining"] === "0" && Number.isFinite(resetAfter) && resetAfter >= 0) {
+      this._blockedUntil = Math.max(this._blockedUntil, Date.now() + Math.min(resetAfter, 600) * 1000);
+    }
+    if (status === 429) {
+      this.stats.rateLimited += 1;
+      const retry = data?.retry_after ?? rh["retry-after"] ?? 5;
+      const waitMs = Number.isFinite(Number(retry)) ? Math.max(0, Number(retry) * 1000) : Math.max(0, Date.parse(retry) - Date.now()) || 5000;
+      rlog.warn("rate limited", { waitMs, global: Boolean(data?.global), path: plainPath });
+      this._blockedUntil = Math.max(this._blockedUntil, Date.now() + Math.max(500, waitMs));
+    }
+    if (status === 401) {
+      this.onUnauthorized?.();
+      throw new ReaderError("unauthorized", { status });
+    }
+    return { status, data, discordCode: data?.code ?? null };
   }
 }

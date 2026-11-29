@@ -1,7 +1,7 @@
 // 0.3.0 "full coverage", the pure / mocked parts (no Chrome, no DB, no network). Cases named REGRESSION fail on
 // ff2b45a for the behaviour (the DiscordReader exists there: it has no monitor share and no export reserve). The
 // others guard helpers that are new in 0.3.0 (on ff2b45a they do not exist at all, so they are not counted as red).
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DiscordReader } from "../../src/engine/reader.js";
 
 const ORIGIN = "https://discord.com";
@@ -68,6 +68,36 @@ describe("R1 / R2: one set of Discord read caps for the export and the live moni
     const r = reader({ perHour: 10, perDay: 100 });
     expect(() => r.get("/users/@me/channels")).toThrow(/path_not_allowed/); // refused before anything is queued
   });
+
+  it("waits after the twentieth read and retains the same pause when the next read is cancelled", async () => {
+    vi.useFakeTimers();
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    try {
+      const r = reader({ perHour: 100, perDay: 100, reserveHour: 0 });
+      r.pacing = { ...fastPacing, pauseEvery: 20, pauseMinMs: 60_000, pauseMaxMs: 120_000 };
+      const send = vi.fn(async () => ok);
+      const read = (signal) => r.browserHistoryRequest("/api/v9/channels/1/messages", send, { signal });
+      const startedAt = Date.now();
+      for (let n = 0; n < 20; n += 1) await read();
+      expect(send).toHaveBeenCalledTimes(20);
+      expect(r._periodicPauseUntil).toBe(startedAt + 90_000);
+
+      const controller = new AbortController();
+      const cancelled = read(controller.signal).catch((error) => error);
+      await vi.advanceTimersByTimeAsync(45_000);
+      expect(send).toHaveBeenCalledTimes(20);
+      controller.abort();
+      expect((await cancelled).code).toBe("aborted");
+
+      // The reader's native abortable timer runs in real time. Advance its wall clock before submitting another read.
+      vi.setSystemTime(startedAt + 90_000);
+      await read(AbortSignal.timeout(100));
+      expect(send).toHaveBeenCalledTimes(21);
+    } finally {
+      random.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("guards: helpers new in 0.3.0", async () => {
@@ -92,7 +122,7 @@ describe("guards: helpers new in 0.3.0", async () => {
   });
 
   it("paceMsOf: interval + half the jitter + the periodic pause spread over its calls", () => {
-    expect(harvest.paceMsOf({ minIntervalMs: 900, jitterMs: 600, pauseEvery: 40, pauseMinMs: 4000, pauseMaxMs: 8000 })).toBe(1350);
+    expect(harvest.paceMsOf({ minIntervalMs: 900, jitterMs: 600, pauseEvery: 20, pauseMinMs: 60_000, pauseMaxMs: 120_000 })).toBe(5700);
     expect(harvest.paceMsOf({ minIntervalMs: 0, jitterMs: 0, pauseEvery: 0 })).toBe(1);
   });
 

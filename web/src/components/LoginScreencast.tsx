@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorText } from "../api";
 import { socket } from "../ws";
+import { EmptyState, SectionHeading } from "./Ui";
 
 type Ev = Record<string, unknown> & { type: string; t: number };
 
@@ -14,7 +15,7 @@ const MAX_BATCH = 150;
 
 const STATUS_TEXT: Record<string, string> = {
 	opening: "Membuka Discord...",
-	waiting_user: "Silakan login di layar ini (email, password, captcha / 2FA kalau diminta). Setelah masuk, halaman apa pun di Discord (juga Quests) dihitung berhasil.",
+	waiting_user: "Masuk lewat jendela Discord di bawah. Selesaikan captcha atau 2FA jika diminta.",
 	verifying: "Login berhasil, memastikan akunnya...",
 	success: "Berhasil.",
 	connected: "Akun tersambung. Pantauan dimulai.",
@@ -30,6 +31,7 @@ const FAIL_TEXT: Record<string, string> = {
 };
 
 export function LoginScreencast({ onClose }: { onClose: () => void }) {
+	const dialogRef = useRef<HTMLDialogElement>(null);
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
 	const [state, setState] = useState("opening");
 	const [reason, setReason] = useState<string | null>(null);
@@ -43,6 +45,12 @@ export function LoginScreencast({ onClose }: { onClose: () => void }) {
 	const onCloseRef = useRef(onClose);
 	onCloseRef.current = onClose;
 	const started = useRef(false);
+
+	useEffect(() => {
+		const dialog = dialogRef.current;
+		dialog?.showModal();
+		return () => dialog?.close();
+	}, []);
 
 	// Start the login flow + subscribe to frames / status (once per modal).
 	useEffect(() => {
@@ -137,6 +145,7 @@ export function LoginScreencast({ onClose }: { onClose: () => void }) {
 	};
 
 	const active = state === "waiting_user";
+	const failed = state === "failed" || Boolean(error);
 
 	const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
 		if (!active) return;
@@ -185,39 +194,43 @@ export function LoginScreencast({ onClose }: { onClose: () => void }) {
 	};
 
 	return (
-		<div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Login Discord">
-			<div className="modal modal-wide">
-				<div className="modal-head">
-					<h2>Login ulang Discord</h2>
-					<button type="button" className="btn ghost" onClick={cancel}>
-						{done.current ? "Tutup" : "Batal"}
-					</button>
-				</div>
-				<p className={`login-status ${state === "failed" ? "bad" : state === "connected" ? "ok" : ""}`} data-testid="login-status" data-state={state}>
-					{error || STATUS_TEXT[state] || state}
-					{state === "failed" && reason ? ` ${FAIL_TEXT[reason] || reason}` : ""}
-				</p>
-				<div className="screencast-wrap">
-					<canvas
-						ref={canvasRef}
-						className={`screencast ${active ? "active" : ""}`}
-						data-testid="login-canvas"
-						tabIndex={0}
-						onPointerDown={onPointerDown}
-						onPointerMove={onPointerMove}
-						onPointerUp={onPointerUp}
-						onWheel={onWheel}
-						onKeyDown={onKeyDown}
-						onKeyUp={onKeyUp}
-						onPaste={onPaste}
-						onContextMenu={(e) => e.preventDefault()}
-					/>
-					{!hasFrame && <div className="screencast-wait">Menunggu tampilan browser...</div>}
-				</div>
-				<p className="hint">
-					Klik layar di atas dulu, lalu ketik seperti biasa. Tempel (Ctrl+V) dikirim sebagai teks. App ini hanya membaca: tidak pernah mengirim pesan.
-				</p>
+		<dialog className="modal modal-wide" aria-label="Login Discord" ref={dialogRef} onCancel={(event) => {
+			event.preventDefault();
+			void cancel();
+		}}>
+			<div className="modal-head">
+				<SectionHeading icon="lock" title="Masuk ke Discord" />
+				<button type="button" className="btn ghost" onClick={cancel}>{done.current || failed ? "Tutup" : "Batal"}</button>
 			</div>
-		</div>
+			<p className={`login-status ${failed ? "bad" : state === "connected" ? "ok" : ""}`} role="status" data-testid="login-status" data-state={state}>
+				{error || STATUS_TEXT[state] || state}
+				{state === "failed" && reason ? ` ${FAIL_TEXT[reason] || reason}` : ""}
+			</p>
+			<div className={`screencast-wrap ${!hasFrame ? "waiting" : ""}`}>
+				<canvas
+					ref={canvasRef}
+					className={`screencast ${active ? "active" : ""}`}
+					data-testid="login-canvas"
+					tabIndex={active ? 0 : -1}
+					aria-label="Jendela login Discord"
+					onPointerDown={onPointerDown}
+					onPointerMove={onPointerMove}
+					onPointerUp={onPointerUp}
+					onWheel={onWheel}
+					onKeyDown={onKeyDown}
+					onKeyUp={onKeyUp}
+					onPaste={onPaste}
+					onContextMenu={(e) => e.preventDefault()}
+				/>
+				{!hasFrame && (
+					<div className="screencast-wait">
+						<EmptyState icon={failed ? "alert" : "live"} title={failed ? "Jendela Discord tidak tersedia" : "Menunggu jendela Discord…"}>
+							{failed && "Tutup jendela ini dan buka lagi login Discord untuk mencoba ulang."}
+						</EmptyState>
+					</div>
+				)}
+			</div>
+			{active && hasFrame && <p className="hint">Klik jendela Discord untuk mulai mengetik. Gunakan Ctrl+V atau ⌘V untuk menempel teks.</p>}
+		</dialog>
 	);
 }

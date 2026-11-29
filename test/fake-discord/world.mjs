@@ -10,6 +10,7 @@ import { seedWorld } from "./world-seed.mjs";
 export { CH, CREDENTIALS, PERMS };
 
 const THREAD_TYPES = new Set([CH.NEWS_THREAD, CH.PUBLIC_THREAD, CH.PRIVATE_THREAD]);
+const VOICE_CHANNEL_TYPES = new Set([CH.VOICE, CH.STAGE]);
 const MESSAGE_CHANNEL_TYPES = new Set([CH.TEXT, CH.DM, CH.VOICE, CH.GROUP_DM, CH.NEWS, ...THREAD_TYPES]);
 const THREAD_PARENT_TYPES = new Set([CH.TEXT, CH.NEWS, CH.FORUM]);
 
@@ -1381,8 +1382,8 @@ export class World {
         // what the official client's Direct Messages panel shows (and what an export's DM list must equal)
         entry.dmPanel = !c.closed && !c.messageRequest && !c.spam;
       }
-      // in a default export: every accessible server channel, and the DMs of the panel
-      entry.exported = accessible && (c.kind === "dm" || c.kind === "group_dm" ? entry.dmPanel : true);
+      const voice = VOICE_CHANNEL_TYPES.has(c.type) || VOICE_CHANNEL_TYPES.has(this.channels.get(c.parentId)?.type);
+      entry.exported = accessible && !voice && (c.kind === "dm" || c.kind === "group_dm" ? entry.dmPanel : true);
       channels.push(entry);
     }
     const guilds = this.guildList().map((g) => ({
