@@ -2,6 +2,7 @@
 // zlib-stream decoder), the harvest phases through a Node-side reader that speaks to the fake REST, the media
 // downloader against the fake CDN (SSRF probes included), the ZIP build, then the archive checked against the
 // world's own summary. Real Postgres (discord_solo_test).
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,14 +12,18 @@ import yauzl from "yauzl";
 import { migrate } from "../../src/db/migrate.js";
 import { q } from "../../src/db/pool.js";
 import { createGatewayDecoder } from "../../src/engine/gateway-decoder.js";
-import { buildApiPath } from "../../src/engine/reader.js";
+import { buildApiPath, ReaderError } from "../../src/engine/reader.js";
 import { buildArchive } from "../../src/export/build.js";
 import { estimateExport, mediaPhase, messagesPhase, pruneVoiceCursors, snapshotPhase, threadsPhase } from "../../src/export/harvest.js";
+import { ExportRunner, validateOptions } from "../../src/export/runner.js";
+import { SERVER_CHANNEL_MESSAGE_LIMIT, SERVER_MESSAGE_TYPES } from "../../src/export/scope.js";
+import { collectMessageMedia, mediaAbsPath, mediaRelPath, mediaUrlKey, queueMedia } from "../../src/media/media.js";
 import { Ingest } from "../../src/monitor/ingest.js";
-import { saveAccountIdentity, upsertChannels, upsertMessages } from "../../src/store/discord-store.js";
+import { saveAccountIdentity, snowflakeFromTime, upsertChannels, upsertMessages, upsertUsers } from "../../src/store/discord-store.js";
 import { CH } from "../fake-discord/constants.mjs";
 import { startFakeDiscord } from "../fake-discord/index.mjs";
 import { historyDouble } from "./browser-history-double.js";
+import { waitUntil } from "./harness.js";
 import { recreateTestDb } from "./test-db.js";
 
 const stageId = "700000001";
@@ -154,11 +159,16 @@ describe("export pipeline on the seeded world", () => {
     const { rows } = await q("SELECT channel_id::text AS id, count(*)::int AS n FROM message GROUP BY channel_id");
     const stored = new Map(rows.map((r) => [r.id, r.n]));
     const problems = [];
+    let expectedTotal = 0;
     for (const c of summary.channels) {
       if (c.type === 4) continue;
       const n = stored.get(c.id) || 0;
       if (!c.exported && n > 0) problems.push(`${c.name || c.id}: not in the export scope but ${n} stored`);
-      if (c.exported && n !== c.messageCount) problems.push(`${c.name || c.id} (${c.kind}): ${n} != ${c.messageCount}`);
+      if (c.exported) {
+        const expected = c.kind === "guild" && SERVER_MESSAGE_TYPES.includes(c.type) ? Math.min(c.messageCount, SERVER_CHANNEL_MESSAGE_LIMIT) : c.messageCount;
+        expectedTotal += expected;
+        if (n !== expected) problems.push(`${c.name || c.id} (${c.kind}): ${n} != ${expected}`);
+      }
     }
     expect(problems).toEqual([]);
     const { rows: states } = await q("SELECT state, count(*)::int AS n FROM export_cursor WHERE job_id = $1 GROUP BY state", [jobId]);
@@ -178,17 +188,19 @@ describe("export pipeline on the seeded world", () => {
     new Function("window", fs.readFileSync(path.join(dir, "data/manifest.js"), "utf8"))(win);
     const manifest = win.SOLO_ARCHIVE.manifest;
     expect(manifest.format).toBe("discord-solo-archive/1");
-    expect(manifest.counts.messages).toBe(summary.totals.exportedMessages);
+    expect(manifest.counts.messages).toBe(expectedTotal);
     const channels = JSON.parse(fs.readFileSync(path.join(dir, "json/channels.json"), "utf8"));
     expect(channels.filter((channel) => excluded.includes(channel.id))).toEqual([]);
     // R2: the archive's DM list = the Direct Messages panel (lazy DM in; requests, spam, the closed DM out)
     expect(manifest.dms.map((d) => d.id).sort()).toEqual([...summary.dmPanel].sort());
     const longLines = fs.readFileSync(path.join(dir, `json/messages/${summary.ids.chLong}.jsonl`), "utf8").trim().split("\n");
-    expect(longLines).toHaveLength(3000);
+    expect(longLines).toHaveLength(SERVER_CHANNEL_MESSAGE_LIMIT);
     const ids = longLines.map((l) => BigInt(JSON.parse(l).id));
     expect(ids.every((v, i) => i === 0 || v > ids[i - 1])).toBe(true);
-    // page chunks: the long channel at 500 per page = 6 chunks; every chunk is a JSONP call
-    for (let n = 1; n <= 6; n += 1) {
+    const newest = fake.world.listMessages(fake.world.channels.get(summary.ids.chLong), { limit: SERVER_CHANNEL_MESSAGE_LIMIT });
+    expect(ids.map(String)).toEqual(newest.reverse().map((message) => message.id));
+    expect(channels.find((c) => c.id === summary.ids.chLong)).toMatchObject({ historyStop: "limit" });
+    for (let n = 1; n <= Math.ceil(SERVER_CHANNEL_MESSAGE_LIMIT / manifest.pageSize); n += 1) {
       const text = fs.readFileSync(path.join(dir, `data/c/${summary.ids.chLong}/${n}.js`), "utf8");
       expect(text.startsWith(`window.SOLO_ARCHIVE.page("${summary.ids.chLong}", ${n}, [`)).toBe(true);
     }
@@ -196,6 +208,39 @@ describe("export pipeline on the seeded world", () => {
       expect(fs.existsSync(path.join(dir, f)), f).toBe(true);
     }
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("accepts an oversized legacy checkpoint and saves a stalled server channel after one attempt", async () => {
+    const id = "66666666-6666-4666-8666-666666666666";
+    const busy = summary.ids.chLong;
+    const stalled = summary.ids.chGeneral;
+    const options = { scope: "all", includeMedia: false };
+    const busyThread = fake.world.channels.get(busy);
+    const legacyMessages = fake.world.listMessages(busyThread, { limit: 1184 }).map((msg) => fake.world.serializeMessage(msg));
+    await upsertMessages(legacyMessages, "export", { guildId: busyThread.guildId });
+    await q("INSERT INTO export_job (id,status,phase,options) VALUES ($1,'running','messages',$2)", [id, options]);
+    await q(
+      `INSERT INTO export_cursor (job_id,channel_id,ord,state,oldest_seen_id,fetched) VALUES
+       ($1,$2,1,'running',$4,$5), ($1,$3,2,'pending',NULL,0)`,
+      [id, busy, stalled, legacyMessages.at(-1).id, legacyMessages.length]
+    );
+    const calls = [];
+    const progress = progressStub();
+    const history = { async collect({ channelId, onBatch, scrollAttempts }) {
+      calls.push({ channelId, scrollAttempts });
+      const message = fake.world.serializeMessage(fake.world.listMessages(fake.world.channels.get(channelId), { limit: 1 })[0]);
+      await onBatch([message], message.id);
+      throw new ReaderError("history_timeout");
+    } };
+    await messagesPhase({ id, options }, { progress, history });
+    expect(calls).toEqual([{ channelId: stalled, scrollAttempts: 1 }]);
+    expect(progress.state).toMatchObject({ channelsDone: 2, limitedChannels: 1, partialChannels: 1, incompleteChannels: 0 });
+    const built = await buildArchive({ id, options }, { progress });
+    expect(built.counts).toMatchObject({ limitedChannels: 1, partialChannels: 1 });
+    const selected = await q("SELECT count(*)::int AS n FROM export_job_message WHERE job_id = $1 AND channel_id = $2", [id, busy]);
+    expect(selected.rows[0].n).toBe(SERVER_CHANNEL_MESSAGE_LIMIT);
+    const stillCached = await q("SELECT count(*)::int AS n FROM message WHERE channel_id = $1", [busy]);
+    expect(stillCached.rows[0].n).toBe(legacyMessages.length);
   });
 
   it("continues an older export without treating its forward cursor as browser coverage", async () => {
@@ -252,5 +297,149 @@ describe("export pipeline on the seeded world", () => {
     const lines = fs.readFileSync(path.join(dir, `json/messages/${channelId}.jsonl`), "utf8").trim().split("\n");
     expect(lines.map((line) => JSON.parse(line).id)).toEqual(messages.slice(0, 50).reverse().map(({ id: messageId }) => messageId));
     expect(JSON.parse(fs.readFileSync(path.join(dir, "json/export.json"), "utf8")).options).toMatchObject({ scope: "latest", messageLimit: 50 });
+  });
+
+  it("archives partial results, resumes an incomplete archived listing, and skips verified old thread history", async () => {
+    // The phase-level tests above insert rows directly and never run the job scheduler.
+    await q("DELETE FROM export_job WHERE status = 'running'");
+    const id = "44444444-4444-4444-8444-444444444444";
+    const now = Date.now();
+    const options = validateOptions({ scope: "recent", days: 7, includeMedia: false }, { now });
+    const old = BigInt(snowflakeFromTime(now - 8 * 86400000));
+    const parent = String(old + 1n);
+    const guildId = summary.ids.guildSmall;
+    await saveAccountIdentity({ id: ready.user.id, username: ready.user.username, globalName: ready.user.global_name });
+    const threads = Array.from({ length: 51 }, (_, i) => ({
+      id: String(old + 2n + BigInt(i)), parent_id: parent, type: CH.PUBLIC_THREAD, name: `Old ${i}`,
+      last_message_id: String(old + 1000n + BigInt(i)), thread_metadata: { archived: true },
+    }));
+    const revived = { ...threads[50], last_message_id: snowflakeFromTime(options.from) };
+    const uncertain = { ...threads[49], last_message_id: null };
+    const unseen = { ...revived, id: String(old + 100n), name: "Recovered archived thread", last_message_id: String(BigInt(revived.last_message_id) + 1n) };
+    await upsertChannels([{ id: parent, type: CH.TEXT, name: "Thread regression" }, ...threads], { guildId });
+    await q("INSERT INTO export_job (id,status,phase,options) VALUES ($1,'queued','threads',$2)", [id, options]);
+    for (const [ord, channel] of [parent, ...threads.map((t) => t.id)].entries()) {
+      await q("INSERT INTO export_cursor (job_id,channel_id,ord,state) VALUES ($1,$2,$3,$4)", [id, channel, ord, ord ? "pending" : "done"]);
+    }
+    const listings = [];
+    const histories = [];
+    let failArchived = true;
+    const reader = { stats: {}, async get(_path, { archived, offset }) {
+      listings.push([archived, offset]);
+      if (archived === "false") return { status: 200, data: { threads: [], has_more: false } };
+      if (failArchived && offset === 50) return { status: 400, data: { code: 50035 } };
+      const all = [...threads.slice(0, 49), uncertain, revived, unseen];
+      return { status: 200, data: { threads: all.slice(offset, offset + 25), has_more: offset + 25 < all.length } };
+    } };
+    const history = { async collect({ channelId, onBatch }) {
+      histories.push(channelId);
+      const source = [revived, unseen].find((thread) => thread.id === channelId);
+      if (source) {
+        const payload = { id: source.last_message_id, channel_id: channelId, author: ready.user, timestamp: options.from, content: "Found at lower bound" };
+        await onBatch([payload], payload.id);
+      }
+      return "done";
+    }, async close() {} };
+    const runner = new ExportRunner({ session: { reader, state: "connected" }, hub: { broadcast() {} }, history });
+    try {
+      await runner._run(id);
+      const partial = await runner.get(id);
+      expect(partial).toMatchObject({ status: "done", error: null, progress: { counts: { messages: 1, failedThreadLists: 1 } } });
+      expect(partial.zip_name).toMatch(/-parsial\.zip$/);
+      expect(runner.zipPathFor(partial)).toBeTruthy();
+      expect(histories).toEqual([uncertain.id, revived.id]);
+      failArchived = false;
+      expect(await runner.resume(id)).toBe(true);
+      const done = await waitUntil(async () => {
+        const job = await runner.get(id);
+        return job.status === "done" && job.progress.counts?.failedThreadLists === 0 ? job : null;
+      }, { label: "resumed thread listing" });
+      expect(listings).toEqual([["false", 0], ["true", 0], ["true", 25], ["true", 50], ["true", 0], ["true", 25], ["true", 50]]);
+      expect(histories).toEqual([uncertain.id, revived.id, unseen.id]);
+      expect(done.progress).toMatchObject({ counts: { messages: 2, failedThreadLists: 0 }, threadDiscovery: { done: 2, failed: 0 } });
+      expect(await runner.resume(id)).toBe(false);
+      await waitUntil(() => !runner.zipPathFor(partial), { label: "replaced partial ZIP removed" });
+      expect(runner.zipPathFor(done)).toBeTruthy();
+      expect(await runner.remove(id)).toBe(true);
+      expect(runner.zipPathFor(done)).toBeNull();
+    } finally {
+      await runner.shutdown();
+    }
+  });
+
+  it("freezes the archive, excludes old profiles and cached files, and resumes a shared URL refresh", async () => {
+    const id = "55555555-5555-4555-8555-555555555555";
+    const channelId = summary.ids.dmLong;
+    const { world } = fake;
+    const oldFile = { filename: "old-scope.txt", text: "cached content outside export scope" };
+    const old = world.serializeMessage(world.createMessage({ channelId, attachments: [oldFile] }));
+    const inFiles = ["refresh-a", "refresh-b"].map((name) => ({ filename: `${name}.txt`, text: `${name} for the scoped export` }));
+    const current = world.serializeMessage(world.createMessage({ channelId, attachments: inFiles }));
+    const now = Date.now() + 1;
+    const options = validateOptions({ scope: "recent", days: 7 }, { now });
+    old.timestamp = new Date(Date.parse(options.from) - 1).toISOString();
+    old.id = snowflakeFromTime(old.timestamp);
+    old.author = { id: "9931221", username: "outside-only-author" };
+    await upsertUsers([old.author, current.author]);
+    const expired = { ...current, attachments: current.attachments.map((attachment) => {
+      const url = new URL(attachment.url);
+      url.searchParams.set("ex", "1");
+      return { ...attachment, url: url.href, proxy_url: url.href };
+    }) };
+    const at = (time) => ({ ...current, id: snowflakeFromTime(time), timestamp: new Date(time).toISOString(), attachments: [] });
+    const onEnd = at(now);
+    await upsertMessages([old, expired, onEnd, at(now + 1)], "export");
+    await queueMedia([old, expired].flatMap((message) => collectMessageMedia(message)));
+    const oldHash = createHash("sha256").update(oldFile.text).digest("hex");
+    const oldPath = mediaAbsPath(oldHash, "txt");
+    fs.mkdirSync(path.dirname(oldPath), { recursive: true });
+    fs.writeFileSync(oldPath, oldFile.text);
+    const missingHash = "01".repeat(32);
+    const inKeys = current.attachments.map((a) => mediaUrlKey(a.url));
+    await q("UPDATE media SET status='done', sha256=$2, ext='txt' WHERE url_key=$1", [mediaUrlKey(old.attachments[0].url), oldHash]);
+    await q("UPDATE media SET status='done', sha256=$2, ext='txt' WHERE url_key=$1", [inKeys[0], missingHash]);
+    expect(fs.existsSync(mediaAbsPath(missingHash, "txt"))).toBe(false);
+    await q("INSERT INTO export_job (id,status,phase,options) VALUES ($1,'queued','media',$2)", [id, options]);
+    await q("INSERT INTO export_cursor (job_id,channel_id,ord,state) VALUES ($1,$2,1,'done')", [id, channelId]);
+    let reads = 0;
+    let limited = true;
+    const reader = { stats: {}, async get(_path, { around }) {
+      expect(around).toBe(current.id);
+      reads += 1;
+      if (limited) throw new ReaderError("read_budget", { detail: new Date(now + 60000).toISOString() });
+      const fresh = world.serializeMessage(world.findMessage(channelId, around));
+      return { status: 200, data: [fresh] };
+    } };
+    const runner = new ExportRunner({ session: { reader, state: "connected" }, hub: { broadcast() {} }, history: {} });
+    try {
+      await runner._run(id);
+      expect(await runner.get(id)).toMatchObject({ status: "queued", progress: { pausedFor: "read_budget", retryAt: expect.any(String) } });
+      expect(reads).toBe(1);
+      const pending = await q("SELECT status FROM media WHERE url_key = ANY($1::text[]) ORDER BY url_key", [inKeys]);
+      expect(pending.rows).toEqual([{ status: "pending" }, { status: "pending" }]);
+      await upsertMessages([at(Date.parse(options.from))], "realtime");
+      limited = false;
+      await q("UPDATE export_job SET progress=progress-'retryAt' WHERE id=$1", [id]);
+      runner.kick();
+      const done = await waitUntil(async () => {
+        const job = await runner.get(id);
+        return job.status === "done" && job.progress.counts ? job : null;
+      }, { label: "resumed media" });
+      expect(reads).toBe(2);
+      expect(done.progress.counts.messages).toBe(2);
+      const extracted = fs.mkdtempSync(path.join(os.tmpdir(), "solo-scoped-"));
+      await unzip(runner.zipPathFor(done), extracted);
+      const archived = fs.readFileSync(path.join(extracted, `json/messages/${channelId}.jsonl`), "utf8").trim().split("\n").map(JSON.parse);
+      expect(archived.map(({ id: messageId }) => messageId)).toEqual([current.id, onEnd.id]);
+      expect(JSON.parse(fs.readFileSync(path.join(extracted, "json/export.json"), "utf8")).options.to).toBe(options.historyUntil);
+      expect(JSON.parse(fs.readFileSync(path.join(extracted, "json/users.json"), "utf8")).some((u) => u.id === old.author.id)).toBe(false);
+      expect(fs.existsSync(path.join(extracted, "media", mediaRelPath(oldHash, "txt")))).toBe(false);
+      for (const file of inFiles) {
+        const digest = createHash("sha256").update(file.text).digest("hex");
+        expect(fs.readFileSync(path.join(extracted, "media", mediaRelPath(digest, "txt")), "utf8")).toBe(file.text);
+      }
+    } finally {
+      await runner.shutdown();
+    }
   });
 });

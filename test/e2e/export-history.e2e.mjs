@@ -192,6 +192,18 @@ try {
   await assertConversation({ guildId, channelId: summary.ids.chLong, checkpoint, navigates: false });
   console.log("PASS opening a server channel with a checkpoint keeps the loaded document");
 
+  const requestIndex = fake.control.requests().length;
+  let stopBatches = 0;
+  const stoppedAtLimit = await app.exporter.history.collect({
+    guildId, channelId: summary.ids.chLong, floor: "0", scrollAttempts: 1,
+    onBatch() { stopBatches += 1; return false; },
+  });
+  assert.equal(stoppedAtLimit, "done");
+  assert.equal(stopBatches, 1);
+  assert.ok(fake.control.requests().slice(requestIndex).filter(({ path }) => path.endsWith(`/${summary.ids.chLong}/messages`))
+    .every(({ query }) => !query.before));
+  console.log("PASS the history collector stops paging as soon as the export reaches its limit");
+
   const cachedRoute = `/channels/${guildId}/${summary.ids.chGeneral}`;
   await exportPage.evaluate((path) => {
     document.addEventListener("click", function cachedClick(event) {
@@ -428,18 +440,28 @@ try {
   await realtime.evaluate(() => localStorage.setItem("export-test-stall", "1"));
   app.exporter.history.timeoutMs = 2500;
   const stalled = await json("/export", "POST", { scope: "range", from, to, includeMedia: false, confirm: true });
-  const failed = await waitFor(async () => {
+  const partial = await waitFor(async () => {
     const job = await json(`/export/${stalled.id}`);
-    return job.status === "failed" ? job : null;
+    return job.status === "done" ? job : null;
   }, { label: "history with stalled scrolling" });
-  assert.equal(failed.error, "history_incomplete");
-  assert.equal(failed.progress.incompleteChannels, 1);
-  assert.equal((await fetch(`${base}/api/export/${stalled.id}/download`, { headers })).status, 404);
+  assert.equal(partial.error, null);
+  assert.equal(partial.progress.counts.partialChannels, 1);
+  const firstDownload = await request(`/export/${stalled.id}/download`);
+  assert.match(firstDownload.headers.get("content-disposition"), /-parsial\.zip/);
+  const firstArchive = JSON.parse(await readZip(Buffer.from(await firstDownload.arrayBuffer()), "json/export.json"));
+  assert.equal(firstArchive.partial, true);
+  assert.equal(firstArchive.counts.partialChannels, 1);
   await realtime.evaluate(() => localStorage.removeItem("export-test-stall"));
   assert.equal((await json(`/export/${stalled.id}/resume`, "POST")).ok, true);
-  await waitFor(async () => (await json(`/export/${stalled.id}`)).status === "done", { label: "stalled history fixed on resume" });
-  assert.ok((await request(`/export/${stalled.id}/download`)).ok);
-  console.log("PASS stalled history holds ZIP until a successful resume");
+  assert.ok((await request(`/export/${stalled.id}/download`)).ok, "the previous ZIP stays available during resume");
+  await waitFor(async () => {
+    const job = await json(`/export/${stalled.id}`);
+    return job.status === "done" && job.progress.counts?.partialChannels === 0;
+  }, { label: "stalled history fixed on resume" });
+  const finalDownload = Buffer.from(await (await request(`/export/${stalled.id}/download`)).arrayBuffer());
+  const finalArchive = JSON.parse(await readZip(finalDownload, "json/export.json"));
+  assert.equal(finalArchive.partial, false);
+  console.log("PASS stalled history produces a partial ZIP, and resume keeps it available until replacement");
 } finally {
   await app?.close();
   await fake?.close();

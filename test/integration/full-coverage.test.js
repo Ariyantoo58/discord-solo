@@ -7,6 +7,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { migrate } from "../../src/db/migrate.js";
 import { q } from "../../src/db/pool.js";
+import { HISTORY_SCROLL_WAIT_MS } from "../../src/export/browser-history.js";
+import { estimateExport, readDurationMs } from "../../src/export/harvest.js";
+import { bumpChannelLastMessage, upsertMessages } from "../../src/store/discord-store.js";
 import { startFakeDiscord } from "../fake-discord/index.mjs";
 import { historyDouble } from "./browser-history-double.js";
 import { asGateway, loginFake, startHarness, waitUntil } from "./harness.js";
@@ -209,6 +212,45 @@ describe("R2: READY structure", () => {
 });
 
 describe("R2: an honest export estimate", () => {
+  it("includes browser opening for the latest batch and pagination for a seven-day DM export", async () => {
+    const messages = Array.from({ length: 60 }, () => asGateway(fake, fake.world.createMessage({ channelId: ids.dmB, content: "DM estimate fixture" })));
+    await upsertMessages(messages, "realtime");
+    await bumpChannelLastMessage(ids.dmB, messages.at(-1).id);
+
+    const latest = await h.http("/export/estimate", { method: "POST", body: { scope: "latest", includeMedia: false } });
+    expect(latest.status).toBe(200);
+    expect(latest.json.messageLimit).toBe(50);
+    expect(latest.json.calls.likely).toBe(latest.json.channels);
+    expect(latest.json.duration.basis).toBe("estimated");
+    const latestReadMs = readDurationMs(latest.json.calls.likely, latest.json.caps);
+    expect(latest.json.duration.likelyMs - latestReadMs).toBeGreaterThan(0);
+    expect(latest.json.duration.likelyMs - latestReadMs).toBeLessThan(HISTORY_SCROLL_WAIT_MS);
+
+    const recent = await h.http("/export/estimate", { method: "POST", body: { scope: "recent", days: 7, includeMedia: false } });
+    expect(recent.status).toBe(200);
+    expect(recent.json.threadParents).toBe(0);
+    expect(recent.json.messages.known).toBeGreaterThanOrEqual(60);
+    expect(recent.json.calls.likely).toBeGreaterThan(recent.json.channels);
+    expect(recent.json.unknownChannels).toBeGreaterThan(0);
+    expect(recent.json.duration.basis).toBe("minimum");
+    const recentReadMs = readDurationMs(recent.json.calls.likely, recent.json.caps);
+    expect(recent.json.duration.likelyMs - recentReadMs).toBeGreaterThanOrEqual(HISTORY_SCROLL_WAIT_MS);
+  });
+
+  it("reports unscanned threads as uncertainty and keeps the rolling read caps in a full export", async () => {
+    const estimate = await estimateExport({ scope: "all", includeMedia: false }, {
+      accountId: h.app.ingest.selfId,
+      caps: { exportPerHour: 4, exportPerDay: 20 },
+      paceMs: 20,
+    });
+    expect(estimate.threadParents).toBeGreaterThan(0);
+    expect(estimate.calls.threadListings).toBeGreaterThanOrEqual(estimate.threadParents * 2);
+    expect(estimate.calls.likely).toBeGreaterThan(20);
+    expect(estimate.duration.basis).toBe("minimum");
+    expect(estimate.duration.minMs).toBe(readDurationMs(estimate.calls.min, estimate.caps));
+    expect(estimate.duration.likelyMs).toBeGreaterThanOrEqual(readDurationMs(estimate.calls.likely, estimate.caps));
+  });
+
   it("REGRESSION: pages per channel from what is known (stored messages, a thread's message_count), media, duration at the caps", async () => {
     // a previous export left #long-history's 3,000 messages in the DB: its pages are known now
     const job = await h.app.exporter.create({ scope: "all", servers: "selected", guildIds: [ids.guildSmall], includeDms: false, includeMedia: false, confirm: true });

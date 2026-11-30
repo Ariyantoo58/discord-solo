@@ -31,6 +31,7 @@ const ERROR_TEXT: Record<string, string> = {
 	disk_full: "Ruang disk server kurang.",
 	unauthorized: "Sesi Discord habis. Login ulang di tab Akun, lalu klik Lanjutkan.",
 	history_incomplete: "Riwayat beberapa percakapan belum lengkap. Klik Lanjutkan untuk mencoba lagi.",
+	threads_incomplete: "Pencarian beberapa daftar thread belum lengkap. Klik Lanjutkan untuk memeriksa daftar yang tersisa.",
 	account_restricted: "Discord menolak akses akun, export dihentikan supaya akun tidak makin dicurigai.",
 	captcha_required: "Discord minta captcha, export dihentikan.",
 	ip_rate_limited: "Alamat internet server ini diblokir sementara oleh Discord / Cloudflare, export dihentikan.",
@@ -46,7 +47,7 @@ const SCOPES = [
 	{ id: "latest", name: "Pesan terbaru", detail: "Satu batch awal, maksimal 50 pesan per percakapan." },
 	{ id: "recent", name: "Beberapa hari terakhir", detail: "Tentukan berapa hari ke belakang." },
 	{ id: "range", name: "Rentang tanggal", detail: "Pilih tanggal mulai atau akhir." },
-	{ id: "all", name: "Semua riwayat", detail: "Ambil riwayat lengkap dari sumber pilihan." },
+	{ id: "all", name: "Semua riwayat", detail: "Semua tanggal, mengikuti batas per channel teks server." },
 ] as const;
 
 function percent(job: ExportJob) {
@@ -87,8 +88,14 @@ function EstimateText({ estimate }: { estimate: ExportEstimate }) {
 	const calls = estimate.calls;
 	const caps = estimate.caps;
 	const unknown = estimate.unknownChannels || 0;
+	const unknownHistory = unknown > 0 && !estimate.messageLimit;
+	const willDiscoverThreads = estimate.threadParents > 0;
+	const basis = estimate.duration?.basis;
+	const minimumOnly = basis === "minimum" || (basis === undefined && (unknownHistory || willDiscoverThreads));
 	const likelyMs = estimate.duration?.likelyMs ?? estimate.minMinutes * 60_000;
 	const minMs = estimate.duration?.minMs ?? likelyMs;
+	const likelyDuration = duration(likelyMs);
+	const minimumDuration = duration(minMs, { roundDown: true });
 	return (
 		<div className="estimate">
 			<div className="estimate-grid">
@@ -98,9 +105,11 @@ function EstimateText({ estimate }: { estimate: ExportEstimate }) {
 					<small>Minimal {num(calls?.min ?? estimate.minCalls)}</small>
 				</div>
 				<div data-testid="estimate-duration">
-					<strong>≈ {duration(likelyMs)}</strong>
-					<span>perkiraan waktu</span>
-					{minMs < likelyMs && <small>Minimal {duration(minMs)}</small>}
+					<strong>{minimumOnly ? minimumDuration : `≈ ${likelyDuration}`}</strong>
+					<span>{minimumOnly ? "Perkiraan minimum" : "Perkiraan durasi"}</span>
+					{!minimumOnly && minMs >= 60_000 && minMs < likelyMs && minimumDuration !== likelyDuration && (
+						<small>Minimal {minimumDuration}</small>
+					)}
 					{caps && <small>Batas {num(caps.perHour)} per jam · {num(caps.perDay)} per hari</small>}
 				</div>
 			</div>
@@ -108,15 +117,18 @@ function EstimateText({ estimate }: { estimate: ExportEstimate }) {
 				{estimate.messageLimit ? ` Maksimal ${num(estimate.messageLimit)} pesan per percakapan.`
 					: estimate.messages ? ` Sekitar ${num(estimate.messages.likely)} pesan dari data yang diketahui.` : ""}
 			</p>
+			{estimate.serverChannelLimit && <p>Maksimal {num(estimate.serverChannelLimit)} pesan terbaru per channel teks server.</p>}
 			{estimate.media && (
 				<p data-testid="estimate-media">
 					Sekitar {num(estimate.media.likely)} unduhan file & gambar
 					{calls?.mediaRefresh ? ` dan ${num(calls.mediaRefresh)} permintaan baca untuk memperbarui tautan file` : ""}.
 				</p>
 			)}
-			{unknown > 0 && !estimate.messageLimit && (
+			{minimumOnly && (
 				<p className="small muted" data-testid="estimate-unknown">
-					Riwayat {num(unknown)} channel belum diketahui. Proses bisa lebih lama dari perkiraan.
+					{unknownHistory && `Riwayat ${num(unknown)} percakapan belum terpetakan. `}
+					{willDiscoverThreads && "Export bisa menemukan thread dan post forum tambahan. "}
+					Durasi aktual bisa lebih lama.
 				</p>
 			)}
 		</div>
@@ -127,7 +139,15 @@ function JobCard({ job, onChange }: { job: ExportJob; onChange: () => void }) {
 	const p = job.progress || {};
 	const active = job.status === "queued" || job.status === "running";
 	const phase = p.phase || job.phase || "snapshot";
-	const scanningThreads = active && phase === "threads";
+	const scanningThreads = (active && phase === "threads") || job.error === "threads_incomplete";
+	const messages = job.status === "done" ? p.counts?.messages ?? p.messages : p.messages;
+	const limited = p.counts?.limitedChannels ?? p.limitedChannels ?? 0;
+	const partial = p.counts?.partialChannels ?? ((p.partialChannels ?? 0) + (p.incompleteChannels ?? 0));
+	const failedThreadLists = p.counts?.failedThreadLists ?? p.threadDiscovery?.failed ?? 0;
+	const skippedMedia = p.counts?.mediaSkipped ?? 0;
+	const archiveReady = Boolean(job.zip_name);
+	const partialArchive = archiveReady && partial + failedThreadLists + skippedMedia > 0;
+	const resumable = job.status === "failed" || job.status === "cancelled" || (job.status === "done" && partial + failedThreadLists > 0);
 	const channelProgress = scanningThreads
 		? p.threadParents === undefined
 			? "Menyiapkan daftar channel untuk diperiksa…"
@@ -157,7 +177,9 @@ function JobCard({ job, onChange }: { job: ExportJob; onChange: () => void }) {
 					<div>
 						<div className="row gap wrap">
 							<span className="strong">{job.status === "done" ? "Arsip percakapan" : PHASE_TEXT[phase] || STATUS_TEXT[job.status]}</span>
-							<span className={`tag ${job.status === "done" ? "ok" : job.status === "failed" ? "bad" : active ? "accent" : ""}`}>{STATUS_TEXT[job.status]}</span>
+							<span className={`tag ${job.status === "done" ? (partialArchive ? "accent" : "ok") : job.status === "failed" ? "bad" : active ? "accent" : ""}`}>
+								{job.status === "done" && partialArchive ? "Selesai parsial" : STATUS_TEXT[job.status]}
+							</span>
 						</div>
 						<div className="muted small">{fmtTime(job.created_at)} · {describeOptions(job.options)}</div>
 					</div>
@@ -168,12 +190,12 @@ function JobCard({ job, onChange }: { job: ExportJob; onChange: () => void }) {
 							Batalkan
 						</button>
 					)}
-					{job.status === "done" && (
+					{archiveReady && (
 						<a className="btn primary" href={`/api/export/${job.id}/download`} data-testid="export-download">
-							<Icon name="export" /> Unduh ZIP ({bytes(job.zip_bytes)})
+							<Icon name="export" /> {partialArchive ? "Unduh ZIP parsial" : "Unduh ZIP"} ({bytes(job.zip_bytes)})
 						</a>
 					)}
-					{(job.status === "failed" || job.status === "cancelled") && (
+					{resumable && (
 						<button className="btn" type="button" data-testid="export-resume" onClick={() => call(() => api(`/export/${job.id}/resume`, { method: "POST" }))}>
 							Lanjutkan
 						</button>
@@ -194,11 +216,21 @@ function JobCard({ job, onChange }: { job: ExportJob; onChange: () => void }) {
 			<div className="muted small" data-testid="export-counts">
 				{channelProgress}
 				{scanningThreads && p.channelsTotal ? ` · ${num(p.channelsTotal)} percakapan dalam daftar` : ""}
-				{p.messages ? ` · ${Number(p.messages).toLocaleString("id-ID")} pesan` : ""}
+				{messages ? ` · ${num(messages)} pesan` : ""}
 				{p.media ? ` · media ${p.media.done} ok${p.media.failed ? `, ${p.media.failed} gagal` : ""}${p.media.tooLarge ? `, ${p.media.tooLarge} terlalu besar` : ""}` : ""}
-				{active && p.current?.name ? ` · sekarang: ${p.current.name}${p.current.fetched ? ` (${p.current.fetched})` : ""}` : ""}
+				{scanningThreads && !!p.threadDiscovery?.failed && ` · ${num(p.threadDiscovery.failed)} daftar thread gagal`}
+				{!!p.threadDiscovery?.noAccess && ` · ${num(p.threadDiscovery.noAccess)} daftar thread tanpa akses`}
+				{active && p.current?.name && (phase === "messages"
+					? ` · ${p.current.name} (${num(p.current.fetched ?? 0)} pesan diambil)`
+					: scanningThreads ? ` · ${p.current.name} (${p.current.step === "archived" ? "arsip" : "aktif"})` : "")}
 				{job.status === "done" && job.zip_sha256 ? ` · sha256 ${job.zip_sha256.slice(0, 12)}…` : ""}
 			</div>
+			{(limited > 0 || partial > 0 || failedThreadLists > 0 || skippedMedia > 0) && (
+				<p className="notice warn small" data-testid="export-history-limits">
+					{[limited > 0 && `${num(limited)} channel mencapai batas 1.000 pesan`, partial > 0 && `${num(partial)} riwayat parsial`,
+						failedThreadLists > 0 && `${num(failedThreadLists)} daftar thread gagal`, skippedMedia > 0 && `${num(skippedMedia)} file media dilewati`].filter(Boolean).join(" · ")}
+				</p>
+			)}
 			{job.status === "failed" && (
 				<p className="notice bad small" data-testid="export-error">
 					{ERROR_TEXT[job.error || ""] || job.error}
@@ -215,6 +247,11 @@ function JobCard({ job, onChange }: { job: ExportJob; onChange: () => void }) {
 			{job.status === "queued" && p.pausedFor === "browser_rate_limited" && p.retryAt && (
 				<p className="notice warn small" data-testid="export-paused">
 					Discord meminta jeda. Export lanjut otomatis sekitar {clock(p.retryAt)}.
+				</p>
+			)}
+			{job.status === "queued" && p.retryAt && p.pausedFor !== "read_budget" && p.pausedFor !== "browser_rate_limited" && (
+				<p className="notice warn small" data-testid="export-paused">
+					Pembacaan Discord terputus. Export lanjut otomatis sekitar {clock(p.retryAt)}.
 				</p>
 			)}
 			{err && <p className="notice bad small">{err}</p>}
@@ -274,11 +311,18 @@ export function ExportPage({ status }: { status: Status | null }) {
 	useEffect(() => {
 		void load();
 		const offs = [
-			socket.on("export.progress", (u: { id: string; status: ExportJob["status"]; progress: ExportJob["progress"]; zipName?: string; zipBytes?: number; error?: string }) => {
+			socket.on("export.progress", (u: { id: string; status: ExportJob["status"]; progress: ExportJob["progress"]; zipName?: ExportJob["zip_name"]; zipBytes?: ExportJob["zip_bytes"] }) => {
 				setJobs((prev) => {
 					const found = prev.some((j) => j.id === u.id);
 					if (!found || u.status !== prev.find((j) => j.id === u.id)?.status) void load(true);
-					return prev.map((j) => (j.id === u.id ? { ...j, status: u.status, progress: u.progress, phase: u.progress?.phase || j.phase } : j));
+					return prev.map((j) => (j.id === u.id ? {
+						...j,
+						status: u.status,
+						progress: u.progress,
+						phase: u.progress?.phase || j.phase,
+						zip_name: u.zipName ?? j.zip_name,
+						zip_bytes: u.zipBytes ?? j.zip_bytes,
+					} : j));
 				});
 			}),
 			socket.on("__open", () => void load(true)),

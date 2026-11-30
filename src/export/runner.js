@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import config from "../config.js";
-import { q } from "../db/pool.js";
+import { q, tx } from "../db/pool.js";
 import { ACCOUNT_FLAG_CODES } from "../engine/reader.js";
 import log from "../log.js";
 import { STORE_ALL_SINCE_SETTING } from "../monitor/catchup.js";
@@ -13,7 +13,7 @@ import { getAccount } from "../store/discord-store.js";
 import { getSetting } from "../store/settings.js";
 import { BrowserExportHistory } from "./browser-history.js";
 import { buildArchive } from "./build.js";
-import { blockError, ExportAborted, estimateExport, mediaPhase, messagesPhase, paceMsOf, pruneVoiceCursors, snapshotPhase, threadsPhase } from "./harvest.js";
+import { blockError, ExportAborted, estimateExport, hasPendingThreadDiscovery, mediaPhase, messagesPhase, pruneVoiceCursors, snapshotPhase, threadsPhase } from "./harvest.js";
 
 const xlog = log.child("[export-runner]");
 const PHASES = ["snapshot", "threads", "messages", "media", "build"];
@@ -24,6 +24,12 @@ export const CONFIRM_ABOVE_CALLS = 1000;
 export const CONFIRM_ABOVE_DAYS = 90;
 
 const bad = (code) => Object.assign(new Error(code), { status: 400, code });
+
+async function requireIdleExportQueue(client) {
+  await client.query("SELECT pg_advisory_xact_lock(4610018612)");
+  const { rowCount } = await client.query("SELECT 1 FROM export_job WHERE status IN ('queued', 'running') LIMIT 1");
+  if (rowCount) throw Object.assign(new Error("export_already_running"), { status: 409, code: "export_already_running" });
+}
 
 /**
  * The default reads the first batch of each DM. Servers and full history are explicit choices.
@@ -64,6 +70,7 @@ export function validateOptions(input = {}, { now = Date.now() } = {}) {
   } else if (scope === "all" && input.confirm !== true) {
     throw bad("confirm_required");
   }
+  if (scope !== "latest") out.historyUntil = new Date(now).toISOString();
   const servers = input.servers ?? (Array.isArray(input.guildIds) ? "selected" : "none");
   if (!["none", "selected", "all"].includes(servers)) throw bad("invalid_servers");
   out.servers = servers;
@@ -114,7 +121,7 @@ export class ExportRunner {
     return estimateExport(options, {
       accountId: account.discord_user_id || null,
       caps: usage ? { exportPerHour: usage.exportPerHour, exportPerDay: usage.exportPerDay } : null,
-      paceMs: paceMsOf(reader?.pacing || config.reader),
+      pacing: reader?.pacing || config.reader,
       observationSince: since?.at || null,
     });
   }
@@ -135,21 +142,21 @@ export class ExportRunner {
   }
 
   async create(input) {
-    const options = validateOptions(input);
+    const now = Date.now();
+    const options = validateOptions(input, { now });
     this._readerBlocked();
     const estimate = await this._estimate(options);
     if (estimate.minCalls > CONFIRM_ABOVE_CALLS && input?.confirm !== true) {
       throw Object.assign(new Error("confirm_required"), { status: 400, code: "confirm_required", estimate });
     }
     options.estimate = estimate;
-    const { rows: active } = await q("SELECT id FROM export_job WHERE status IN ('queued', 'running')");
-    if (active.length) throw Object.assign(new Error("export_already_running"), { status: 409, code: "export_already_running" });
     const id = crypto.randomUUID();
-    await q("INSERT INTO export_job (id, status, phase, options, progress) VALUES ($1, 'queued', 'snapshot', $2, $3)", [
-      id,
-      JSON.stringify(options),
-      JSON.stringify({ phase: "snapshot", messages: 0, channelsDone: 0 }),
-    ]);
+    await tx(async (client) => {
+      await requireIdleExportQueue(client);
+      await client.query("INSERT INTO export_job (id, status, phase, options, progress, created_at) VALUES ($1, 'queued', 'snapshot', $2, $3, $4)", [
+        id, JSON.stringify(options), JSON.stringify({ phase: "snapshot", messages: 0, channelsDone: 0 }), new Date(now),
+      ]);
+    });
     this.kick();
     return this.get(id);
   }
@@ -184,38 +191,66 @@ export class ExportRunner {
     return rowCount > 0;
   }
 
-  /** Continue a failed / cancelled job from its checkpoints. */
+  /** Continue a failed, cancelled or partially archived job from its checkpoints. */
   async resume(id) {
     this._readerBlocked();
-    const { rowCount } = await q(
-      `UPDATE export_job SET status = 'queued', error = NULL, finished_at = NULL, updated_at = now(),
-         progress = progress - 'autoRetries' - 'retryAt'
-       WHERE id = $1 AND status IN ('failed', 'cancelled')`,
-      [id]
-    );
-    const { rows: active } = await q("SELECT count(*)::int AS n FROM export_job WHERE status IN ('queued', 'running')");
-    if (rowCount && active[0].n > 1) {
-      await q("UPDATE export_job SET status = 'failed' WHERE id = $1", [id]);
-      throw Object.assign(new Error("export_already_running"), { status: 409, code: "export_already_running" });
-    }
-    if (rowCount) this.kick();
-    return rowCount > 0;
+    const resumed = await tx(async (client) => {
+      const { rows: [job] } = await client.query("SELECT status, phase, zip_name, options FROM export_job WHERE id = $1 FOR UPDATE", [id]);
+      if (!job || !["failed", "cancelled", "done"].includes(job.status)) return false;
+      let retryPhase = null;
+      if (job.zip_name) {
+        const { rows: [missing] } = await client.query(
+          `SELECT COALESCE(bool_or(active_threads_state = 'error' OR archived_threads_state = 'error'), false) AS threads,
+                  COALESCE(bool_or(state = 'error' OR history_stop = 'stalled'), false) AS messages
+             FROM export_cursor WHERE job_id = $1`, [id]
+        );
+        if (job.options.scope !== "latest" && missing.threads) retryPhase = "threads";
+        else if (missing.messages) retryPhase = "messages";
+      }
+      if (job.status === "done" && !retryPhase) return false;
+      await requireIdleExportQueue(client);
+      if (retryPhase) {
+        await client.query("UPDATE export_cursor SET state = 'pending', history_stop = NULL WHERE job_id = $1 AND history_stop = 'stalled'", [id]);
+      }
+      await client.query(
+        `UPDATE export_job SET status = 'queued', error = NULL, phase = $2, finished_at = NULL, updated_at = now(),
+           message_scope_ready = message_scope_ready AND NOT $3,
+           progress = (progress - 'autoRetries' - 'retryAt' - 'pausedFor') || jsonb_build_object('phase', $2::text)
+         WHERE id = $1`,
+        [id, retryPhase ?? job.phase, Boolean(retryPhase)]
+      );
+      return true;
+    });
+    if (resumed) this.kick();
+    return resumed;
   }
 
   /** Delete a finished job and its zip. */
   async remove(id) {
-    const job = await this.get(id);
-    if (!job) return false;
-    if (["queued", "running"].includes(job.status)) throw Object.assign(new Error("job_active"), { status: 409, code: "job_active" });
-    fs.rmSync(path.join(config.exportDir, `${id}.zip`), { force: true });
-    await q("DELETE FROM export_job WHERE id = $1", [id]);
-    return true;
+    return tx(async (client) => {
+      const { rows: [job] } = await client.query("SELECT status FROM export_job WHERE id = $1 FOR UPDATE", [id]);
+      if (!job) return false;
+      if (["queued", "running"].includes(job.status)) throw Object.assign(new Error("job_active"), { status: 409, code: "job_active" });
+      if (fs.existsSync(config.exportDir)) {
+        for (const file of fs.readdirSync(config.exportDir)) {
+          if (file === `${id}.zip` || (file.startsWith(`${id}.`) && /^[0-9a-f]{64}\.zip$/.test(file.slice(id.length + 1)))) {
+            fs.rmSync(path.join(config.exportDir, file), { force: true });
+          }
+        }
+      }
+      await client.query("DELETE FROM export_job WHERE id = $1", [id]);
+      return true;
+    });
   }
 
   zipPathFor(job) {
-    const file = path.join(config.exportDir, `${job.id}.zip`);
     if (!/^[0-9a-f-]{36}$/.test(job.id)) return null;
-    return path.dirname(file) === path.resolve(config.exportDir) && fs.existsSync(file) ? file : null;
+    if (/^[0-9a-f]{64}$/.test(job.zip_sha256 || "")) {
+      const version = path.join(config.exportDir, `${job.id}.${job.zip_sha256}.zip`);
+      if (fs.existsSync(version)) return version;
+    }
+    const legacy = path.join(config.exportDir, `${job.id}.zip`);
+    return fs.existsSync(legacy) ? legacy : null;
   }
 
   kick() {
@@ -258,13 +293,27 @@ export class ExportRunner {
     const job = await this.get(id);
     const progress = this._progress(job);
     try {
-      await q("UPDATE export_job SET status = 'running', started_at = COALESCE(started_at, now()), updated_at = now() WHERE id = $1", [id]);
+      const { rows: [started] } = await q(
+        "UPDATE export_job SET status = 'running', started_at = COALESCE(started_at, now()), updated_at = now() WHERE id = $1 RETURNING started_at", [id]
+      );
+      job.started_at = started.started_at;
       const account = await getAccount();
       if (!account.discord_user_id) throw Object.assign(new Error("account_not_connected"), { code: "account_not_connected" });
       const reader = this.session.reader;
       const ctx = { reader, history: this.history, signal: controller.signal, progress, accountId: account.discord_user_id };
-      const startAt = Math.max(0, PHASES.indexOf(job.phase || "snapshot"));
+      let startAt = Math.max(0, PHASES.indexOf(job.phase || "snapshot"));
       await pruneVoiceCursors(job, progress);
+      if (job.options.scope !== "latest") {
+        const threadsAt = PHASES.indexOf("threads");
+        if (startAt <= threadsAt && !job.options.historyUntil) {
+          job.options.historyUntil = new Date(job.created_at).toISOString();
+          await q("UPDATE export_job SET options = $2 WHERE id = $1", [id, JSON.stringify(job.options)]);
+        }
+        if (startAt > threadsAt && await hasPendingThreadDiscovery(id)) {
+          startAt = threadsAt;
+          await q("UPDATE export_job SET phase = 'threads', message_scope_ready = false WHERE id = $1", [id]);
+        }
+      }
       for (const phase of PHASES.slice(startAt)) {
         if (phase === "threads" && job.options.scope === "latest") continue;
         if (controller.signal.aborted) throw new ExportAborted();
@@ -274,15 +323,9 @@ export class ExportRunner {
         if (phase !== "build" && this.session.state !== "connected") {
           await this._waitConnected(controller.signal);
         }
-        if (phase === "messages" && job.options.scope !== "latest" && !job.options.historyUntil) {
-          job.options.historyUntil = new Date().toISOString();
-          await q("UPDATE export_job SET phase = $2, options = $3, updated_at = now() WHERE id = $1", [id, phase, JSON.stringify(job.options)]);
-        } else {
-          await q("UPDATE export_job SET phase = $2, updated_at = now() WHERE id = $1", [id, phase]);
-        }
-        progress.set({ phase });
+        await q("UPDATE export_job SET phase = $2, updated_at = now() WHERE id = $1", [id, phase]);
+        progress.set({ phase, retryAt: null, pausedFor: null, error: null });
         await progress.flush();
-        progress.set({ retryAt: null });
         if (phase === "snapshot") await snapshotPhase(job, ctx);
         else if (phase === "threads") await threadsPhase(job, ctx);
         else if (phase === "messages") {
@@ -295,13 +338,13 @@ export class ExportRunner {
         else if (phase === "media") await mediaPhase(job, ctx);
         if (phase !== "build") progress.set({ autoRetries: 0, pausedFor: null }); // a phase finished: progress was made
         else if (phase === "build") {
+          const previous = this.zipPathFor(job);
           const built = await buildArchive({ ...job, started_at: job.started_at }, ctx);
-          await q(
-            `UPDATE export_job SET status = 'done', phase = 'done', zip_name = $2, zip_bytes = $3, zip_sha256 = $4,
-               finished_at = now(), updated_at = now() WHERE id = $1`,
-            [id, built.zipName, built.bytes, built.sha256]
-          );
-          progress.set({ phase: "done", counts: built.counts });
+          progress.set({ phase: "done", counts: built.counts, incompleteChannels: built.counts.partialChannels });
+          await progress.flush("done", built);
+          if (previous && previous !== built.zipPath) {
+            await fs.promises.rm(previous, { force: true }).catch((error) => xlog.warn("could not remove previous ZIP", { id, error }));
+          }
         }
       }
       await progress.flush();
@@ -320,8 +363,7 @@ export class ExportRunner {
         const retryAt = new Date(resumeAt + (code === "read_budget" ? 5000 : 0)).toISOString();
         xlog.info("export paused before its next Discord read", { id, code, retryAt });
         progress.set({ retryAt, pausedFor: code, lastTransient: code });
-        await progress.flush();
-        await q("UPDATE export_job SET status = 'queued', updated_at = now() WHERE id = $1", [id]);
+        await progress.flush("queued");
         return;
       }
       const retries = Number(progress.get("autoRetries") || 0);
@@ -330,9 +372,8 @@ export class ExportRunner {
         // stored on the job (retryAt) so kick() does not pick it up early (review #7).
         const retryAt = new Date(Date.now() + 60_000).toISOString();
         xlog.warn("export paused on a transient error; retrying in 60 s", { id, code, retries });
-        progress.set({ autoRetries: retries + 1, lastTransient: code, retryAt });
-        await progress.flush();
-        await q("UPDATE export_job SET status = 'queued', updated_at = now() WHERE id = $1", [id]);
+        progress.set({ autoRetries: retries + 1, lastTransient: code, pausedFor: code, retryAt });
+        await progress.flush("queued");
         return;
       }
       if (!cancelled) xlog.error("export failed", { id, error });
@@ -341,7 +382,10 @@ export class ExportRunner {
       if (recent.length) {
         // The run of refusals before the flag looked like "no access" one channel at a time: read them again on resume.
         await q(
-          `UPDATE export_cursor SET state = CASE WHEN state = 'no_access' THEN 'pending' ELSE state END, threads_listed = false
+          `UPDATE export_cursor SET state = CASE WHEN state = 'no_access' THEN 'pending' ELSE state END,
+            active_threads_state = CASE WHEN active_threads_state = 'no_access' THEN 'pending' ELSE active_threads_state END,
+            archived_threads_state = CASE WHEN archived_threads_state = 'no_access' THEN 'pending' ELSE archived_threads_state END,
+            threads_listed = threads_listed AND active_threads_state <> 'no_access' AND archived_threads_state <> 'no_access'
             WHERE job_id = $1 AND channel_id = ANY($2::bigint[])`,
           [id, recent]
         ).catch((e) => xlog.warn("could not reopen the refused channels", { error: e }));
@@ -378,19 +422,30 @@ export class ExportRunner {
     const state = { ...(job.progress || {}), startedAt: job.started_at || new Date().toISOString() };
     let dirty = false;
     let lastPush = 0;
+    let flushQueue = Promise.resolve();
     const push = () => {
       const now = Date.now();
       if (now - lastPush < 1000) return;
       lastPush = now;
       this.hub.broadcast("export.progress", { id: job.id, status: "running", progress: { ...state, reader: { ...this.session.reader.stats } } });
     };
-    const flush = async () => {
-      if (!dirty) return;
-      dirty = false;
-      state.updatedAt = new Date().toISOString();
-      await q("UPDATE export_job SET progress = $2, updated_at = now() WHERE id = $1", [job.id, JSON.stringify(state)]).catch(() => {});
-      const fresh = await this.get(job.id).catch(() => null);
-      if (fresh) this.hub.broadcast("export.progress", { id: job.id, status: fresh.status, progress: fresh.progress, zipName: fresh.zip_name, zipBytes: fresh.zip_bytes, error: fresh.error });
+    const flush = (status = null, archive = null) => {
+      const pending = flushQueue.then(async () => {
+        if (!dirty && !status) return;
+        dirty = false;
+        state.updatedAt = new Date().toISOString();
+        const { rows: [fresh] } = await q(
+          `UPDATE export_job SET progress = $2, status = COALESCE($3, status), updated_at = now(),
+             phase = CASE WHEN $3 = 'done' THEN 'done' ELSE phase END,
+             zip_name = COALESCE($4, zip_name), zip_bytes = COALESCE($5, zip_bytes), zip_sha256 = COALESCE($6, zip_sha256),
+             finished_at = CASE WHEN $3 = 'done' THEN now() ELSE finished_at END
+           WHERE id = $1 RETURNING status, progress, zip_name, zip_bytes, error`,
+          [job.id, JSON.stringify(state), status, archive?.zipName, archive?.bytes, archive?.sha256]
+        ).catch((error) => { dirty = true; throw error; });
+        if (fresh) this.hub.broadcast("export.progress", { id: job.id, status: fresh.status, progress: fresh.progress, zipName: fresh.zip_name, zipBytes: fresh.zip_bytes, error: fresh.error });
+      });
+      flushQueue = pending.catch(() => {});
+      return pending;
     };
     const timer = setInterval(() => flush().catch(() => {}), 2000);
     timer.unref();

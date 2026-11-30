@@ -419,7 +419,10 @@ async function main() {
     await page.waitForSelector('[data-testid="export-all-confirm"]');
     const calls = await page.textContent('[data-testid="estimate-calls"]');
     const time = await page.textContent('[data-testid="estimate-duration"]');
-    if (!/permintaan baca ke Discord/.test(calls) || !/per jam/.test(time)) throw new Error(`estimate text: ${calls} | ${time}`);
+    const uncertainty = await page.textContent('[data-testid="estimate-unknown"]');
+    if (!/permintaan baca ke Discord/.test(calls) || !/Perkiraan minimum/.test(time) || !/per jam/.test(time) || !/thread dan post forum/.test(uncertainty)) {
+      throw new Error(`estimate text: ${calls} | ${time} | ${uncertainty}`);
+    }
     await shot(page, "09-export-all-confirm");
     await page.click('[data-testid="export-all-go"]');
     await page.waitForSelector('[data-testid="export-job"][data-status="running"], [data-testid="export-job"][data-status="queued"]');
@@ -467,8 +470,10 @@ async function main() {
     return `${inZip.length} DMs = the panel`;
   });
 
-  await check.step("export: every exported channel's message count matches Discord (fake) exactly", async () => {
+  await check.step("export: channel counts match Fake Discord up to the text-channel limit", async () => {
     const now = await control(fake.origin, "world-summary");
+    const limit = manifest.options.serverChannelLimit;
+    if (limit !== 1000) throw new Error(`unexpected server channel limit ${limit}`);
     const byId = new Map();
     for (const d of manifest.dms) byId.set(d.id, d);
     for (const g of manifest.guilds) for (const c of g.channels) {
@@ -490,15 +495,16 @@ async function main() {
       }
       checked += 1;
       // Messages created live during this run are in the archive too (they were sent before the export).
-      if (m.count < c.messageCount) problems.push(`${c.name || c.id}: ${m.count} < ${c.messageCount}`);
+      const expected = c.kind === "guild" && [0, 5].includes(c.type) ? Math.min(c.messageCount, limit) : c.messageCount;
+      if (m.count < expected) problems.push(`${c.name || c.id}: ${m.count} < ${expected}`);
     }
     if (problems.length) throw new Error(problems.slice(0, 8).join("; "));
     const longLines = fs.readFileSync(path.join(outDir, `json/messages/${ids.chLong}.jsonl`), "utf8").trim().split("\n");
     const unique = new Set(longLines.map((l) => JSON.parse(l).id));
-    if (longLines.length !== 3000 || unique.size !== 3000) throw new Error(`long channel ${longLines.length} lines / ${unique.size} unique`);
+    if (longLines.length !== limit || unique.size !== limit) throw new Error(`long channel ${longLines.length} lines / ${unique.size} unique`);
     const noAccess = byId.get(ids.chNoAccess);
     if (noAccess && noAccess.status !== "no_access") throw new Error(`no-access channel status ${noAccess.status}`);
-    return `${checked} channels checked, #long-history 3000/3000, ${manifest.counts.messages} messages, ${manifest.counts.media} media`;
+    return `${checked} channels checked, #long-history capped at ${limit}, ${manifest.counts.messages} messages, ${manifest.counts.media} media`;
   });
 
   await check.step("export: SSRF probes were never fetched; media stays inside the archive", async () => {
@@ -513,7 +519,12 @@ async function main() {
       }
     };
     walk(path.join(outDir, "media"));
-    if (!mediaFiles.every((f) => /\/media\/[0-9a-f]{2}\/[0-9a-f]{64}\.[a-z0-9]{1,8}$/.test(f))) throw new Error("a media file name outside the scheme");
+    const mediaPathPattern = /^media\/[0-9a-f]{2}\/[0-9a-f]{64}\.[a-z0-9]{1,8}$/;
+    const invalidMediaFile = mediaFiles.find((file) => {
+      const archivePath = path.relative(outDir, file).split(path.sep).join("/");
+      return !mediaPathPattern.test(archivePath);
+    });
+    if (invalidMediaFile) throw new Error(`a media file name outside the scheme: ${invalidMediaFile}`);
     return `${mediaFiles.length} media files, redirect probe fetched ${redirectHits.length}x (redirect itself refused)`;
   });
 
@@ -575,9 +586,9 @@ async function main() {
     await unzip(file2, dir2);
     const lines = fs.readFileSync(path.join(dir2, `json/messages/${ids.chLong}.jsonl`), "utf8").trim().split("\n");
     const unique = new Set(lines.map((l) => JSON.parse(l).id));
-    if (lines.length !== 3000 || unique.size !== 3000) throw new Error(`after resume: ${lines.length} lines / ${unique.size} unique`);
+    if (lines.length !== 1000 || unique.size !== 1000) throw new Error(`after resume: ${lines.length} lines / ${unique.size} unique`);
     await page2.close();
-    return `job ${done.id.slice(0, 8)} resumed and finished, #long-history 3000/3000`;
+    return `job ${done.id.slice(0, 8)} resumed and finished, #long-history capped at 1000`;
   });
 
   await check.step("phone width 390 px: no horizontal overflow on any page (the new Live filters, Export semua, Filter AI)", async () => {

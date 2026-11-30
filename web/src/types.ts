@@ -159,6 +159,7 @@ export interface LeadsStatus {
 
 export interface ExportEstimate {
 	messageLimit?: number;
+	serverChannelLimit?: number;
 	dms: number;
 	channels: number;
 	noAccess: number;
@@ -171,7 +172,7 @@ export interface ExportEstimate {
 	unknownChannels?: number;
 	calls?: { min: number; likely: number; threadListings: number; mediaRefresh: number };
 	media?: { known: number; likely: number };
-	duration?: { minMs: number; likelyMs: number };
+	duration?: { minMs: number; likelyMs: number; basis?: "estimated" | "minimum" };
 	caps?: { perHour: number; perDay: number; paceMs: number };
 	observationHours?: number;
 }
@@ -228,6 +229,7 @@ export interface ExportJob {
 		servers?: "none" | "selected" | "all";
 		from?: string | null;
 		to?: string | null;
+		historyUntil?: string;
 		includeMedia?: boolean;
 		includeDms?: boolean;
 		includeRequests?: boolean;
@@ -239,8 +241,11 @@ export interface ExportJob {
 		phase?: string;
 		channelsTotal?: number;
 		channelsDone?: number;
+		limitedChannels?: number;
+		partialChannels?: number;
 		threadParents?: number;
 		threadParentsDone?: number;
+		threadDiscovery?: { done: number; noAccess: number; failed: number };
 		messages?: number;
 		current?: { channelId: string; name?: string; fetched?: number; step?: string };
 		media?: { done: number; failed: number; tooLarge: number; blocked: number };

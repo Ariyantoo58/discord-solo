@@ -8,6 +8,7 @@ const ID = /^\d{1,25}$/;
 const ACCESS_CODES = new Set([50001, 50013, 10003]);
 const THREAD_API_FALLBACK = Symbol("thread_api_fallback");
 const initialBatch = (query) => !query.has("before") && !query.has("after");
+export const HISTORY_SCROLL_WAIT_MS = 1_500;
 export const HISTORY_RETRY_CODES = new Set([
   "history_no_progress", "history_timeout", "history_transport", "history_server_error", "history_invalid_response",
 ]);
@@ -34,7 +35,7 @@ export class BrowserExportHistory {
     return result;
   }
 
-  async _collectInBrowser({ channelId, channelName, guildId, guildName, categoryId, forumParentId, isThread, messageRequest, checkpoint, floor, signal, onBatch, firstBatchOnly = false }) {
+  async _collectInBrowser({ channelId, channelName, guildId, guildName, categoryId, forumParentId, isThread, messageRequest, checkpoint, floor, signal, onBatch, firstBatchOnly = false, scrollAttempts = 4 }) {
     const thread = Boolean(isThread || forumParentId);
     if (thread && !guildId) throw new ReaderError("history_no_progress", { detail: "thread_guild_missing" });
     const page = await this.browser.getPage("export-history").catch(() => {
@@ -120,7 +121,7 @@ export class BrowserExportHistory {
           break;
         }
         if (before && BigInt(oldest) >= BigInt(before)) throw new ReaderError("history_no_progress");
-        await onBatch(messages, oldest);
+        if (await onBatch(messages, oldest) === false) break;
         if (clickOnlyDm || guildId) this.lastBatch = { page, path, oldest, response };
         // A forum post starts with the message that created its thread, which shares the thread ID.
         if (BigInt(oldest) <= BigInt(floor) || (forumParentId && oldest === channelId)) break;
@@ -134,11 +135,11 @@ export class BrowserExportHistory {
         }, async () => {
           await waitForRenderedBatch(page, channelId, messages, watch.timeoutMs);
           if (watch.historyRequests !== requestCount) return;
-          for (let attempt = 0; attempt < 4; attempt += 1) {
+          for (let attempt = 0; attempt < scrollAttempts; attempt += 1) {
             const scroll = await scrollHistory(page, channelId, { wheel: attempt > 0 });
             if (scroll === "start") return "start";
             if (scroll === "missing") throw new ReaderError("history_no_progress");
-            await wait(Math.min(1_500, Math.floor(watch.timeoutMs / 6)), undefined, { signal: watch.signal });
+            await wait(Math.min(HISTORY_SCROLL_WAIT_MS, Math.floor(watch.timeoutMs / 6)), undefined, { signal: watch.signal });
             if (watch.historyRequests !== requestCount) return;
             if (shortPage && await scrollHistory(page, channelId, { oldestId: oldest }) === "start" &&
                 watch.historyRequests === requestCount) return "start";

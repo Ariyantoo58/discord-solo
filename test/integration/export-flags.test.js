@@ -8,6 +8,7 @@ import { q } from "../../src/db/pool.js";
 import { createGatewayDecoder } from "../../src/engine/gateway-decoder.js";
 import { DiscordReader } from "../../src/engine/reader.js";
 import { ExportRunner } from "../../src/export/runner.js";
+import { SERVER_CHANNEL_MESSAGE_LIMIT, SERVER_MESSAGE_TYPES } from "../../src/export/scope.js";
 import { Ingest } from "../../src/monitor/ingest.js";
 import { saveAccountIdentity } from "../../src/store/discord-store.js";
 import { startFakeDiscord } from "../fake-discord/index.mjs";
@@ -182,7 +183,8 @@ describe("B6: Discord flags the account mid-export", () => {
       if (c.type === 4) continue;
       const n = stored.get(c.id) || 0;
       // 0.3.0: the export scope = every accessible server channel + the DMs of the Direct Messages panel
-      if (c.exported && n !== c.messageCount) problems.push(`${c.name || c.id}: ${n} != ${c.messageCount}`);
+      const expected = c.kind === "guild" && SERVER_MESSAGE_TYPES.includes(c.type) ? Math.min(c.messageCount, SERVER_CHANNEL_MESSAGE_LIMIT) : c.messageCount;
+      if (c.exported && n !== expected) problems.push(`${c.name || c.id}: ${n} != ${expected}`);
       if (!c.exported && n > 0) problems.push(`${c.name || c.id}: not in the export scope but ${n} stored`);
     }
     expect(problems).toEqual([]);

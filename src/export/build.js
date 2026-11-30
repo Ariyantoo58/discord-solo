@@ -10,9 +10,10 @@ import yazl from "yazl";
 import config, { APP_NAME, APP_VERSION } from "../config.js";
 import { q } from "../db/pool.js";
 import log from "../log.js";
-import { avatarUrl, guildIconUrl, mediaRelPath, mediaUrlKey } from "../media/media.js";
+import { avatarUrl, collectMessageMedia, guildIconUrl, mediaAbsPath, mediaRelPath, mediaUrlKey } from "../media/media.js";
 import { compactMessage } from "./archive-format.js";
-import { FIRST_BATCH_LIMIT, firstBatchMediaKeys, idWindow } from "./harvest.js";
+import { FIRST_BATCH_LIMIT } from "./harvest.js";
+import { effectiveEnd, exportUsers, freezeExportMessages, prepareExportMedia, SERVER_CHANNEL_MESSAGE_LIMIT } from "./scope.js";
 
 const blog = log.child("[export-build]");
 const VIEWER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "viewer");
@@ -44,25 +45,28 @@ function checkDisk(minFree) {
   if (free < minFree) throw Object.assign(new Error("disk_full"), { code: "disk_full", free });
 }
 
-async function loadMedia(channelIds, urlKeys) {
+async function loadMedia(jobId) {
   const media = new Map();
   const files = new Map(); // relPath -> absPath
-  let lastId = 0;
+  let after = "";
+  let skipped = 0;
   for (;;) {
     const { rows } = await q(
-      `SELECT id, url_key, kind, status, sha256, ext FROM media
-        WHERE id > $1 AND ${urlKeys ? "url_key = ANY($2::text[])" : "(channel_id = ANY($2::bigint[]) OR kind IN ('avatar', 'icon', 'emoji', 'sticker'))"}
-        ORDER BY id LIMIT 5000`,
-      [lastId, urlKeys ?? channelIds]
+      `SELECT r.url_key, m.kind, m.status, m.sha256, m.ext FROM export_job_media r LEFT JOIN media m USING (url_key)
+        WHERE r.job_id = $1 AND r.url_key > $2 ORDER BY r.url_key LIMIT 5000`,
+      [jobId, after]
     );
     if (!rows.length) break;
     for (const r of rows) {
-      lastId = r.id;
-      let rel = r.status === "done" && r.sha256 && r.ext ? `media/${mediaRelPath(r.sha256, r.ext)}` : null;
-      // A row marked done whose file is gone (restored DB, cleaned folder) is reported missing, never a hung build.
-      const abs = rel ? path.join(config.mediaDir, mediaRelPath(r.sha256, r.ext)) : null;
-      if (abs && !fs.existsSync(abs)) rel = null;
-      const entry = { path: rel, status: rel || r.status !== "done" ? r.status : "failed" };
+      after = r.url_key;
+      let abs = null;
+      let rel = null;
+      if (r.status === "done" && /^[a-f0-9]{64}$/.test(r.sha256 ?? "") && /^[a-z0-9]{1,8}$/.test(r.ext ?? "")) {
+        abs = mediaAbsPath(r.sha256, r.ext);
+        if (fs.statSync(abs, { throwIfNoEntry: false })?.isFile()) rel = `media/${mediaRelPath(r.sha256, r.ext)}`;
+      }
+      if (!rel) skipped += 1;
+      const entry = { path: rel, status: rel ? "done" : r.status === "done" ? "failed" : r.status ?? "missing" };
       media.set(r.url_key, entry);
       if (r.kind === "emoji") {
         const m = r.url_key.match(/\/emojis\/(\d+)\.(png|gif|webp)$/);
@@ -74,17 +78,17 @@ async function loadMedia(channelIds, urlKeys) {
       if (rel) files.set(rel, abs);
     }
   }
-  return { media, files };
+  return { media, files, skipped };
 }
 
-/** Lazily stream rows of one channel in id order (keyset paging), bounded by [after, maxId]. */
-async function* scanChannel(channelId, after, maxId, messageIds) {
-  let last = after;
+/** Lazily stream one channel's frozen message IDs in order. */
+async function* scanChannel(jobId, channelId) {
+  let last = "0";
   for (;;) {
     const { rows } = await q(
-      `SELECT id::text, raw, deleted_at FROM message WHERE channel_id = $1 AND id > $2 AND id <= $3
-         AND ($5::bigint[] IS NULL OR id = ANY($5::bigint[])) ORDER BY id LIMIT $4`,
-      [channelId, last, maxId, SCAN_BATCH, messageIds]
+      `SELECT m.id::text, m.raw, m.deleted_at FROM export_job_message em JOIN message m ON m.id = em.message_id
+        WHERE em.job_id = $1 AND em.channel_id = $2 AND em.message_id > $3 ORDER BY em.message_id LIMIT $4`,
+      [jobId, channelId, last, SCAN_BATCH]
     );
     if (!rows.length) return;
     for (const r of rows) yield r;
@@ -99,49 +103,26 @@ export async function buildArchive(job, { progress, signal }) {
   const firstBatchOnly = opts.scope === "latest";
   const includeMedia = opts.includeMedia !== false;
   const pageSize = config.exporter.pageSize;
-  const { after, upper } = idWindow(opts);
+  await freezeExportMessages(job, signal);
 
   const { rows: account } = await q("SELECT discord_user_id::text AS id, username, global_name, avatar FROM account WHERE id = 1");
   const acc = account[0] || {};
   const { rows: cursors } = await q(
-    `SELECT ec.channel_id::text AS id, ec.state, ec.error, c.kind, c.type, c.name, c.topic, c.position, c.nsfw,
+    `SELECT ec.channel_id::text AS id, ec.state, ec.error, ec.history_stop, c.kind, c.type, c.name, c.topic, c.position, c.nsfw,
             c.guild_id::text AS guild_id, c.parent_id::text AS parent_id, c.recipient_ids, c.thread_meta, c.raw,
-            c.message_request, c.spam, ec.message_ids
+            c.message_request, c.spam, ec.active_threads_state, ec.archived_threads_state, ec.active_threads_error, ec.archived_threads_error
        FROM export_cursor ec JOIN channel c ON c.id = ec.channel_id WHERE ec.job_id = $1 ORDER BY ec.ord`,
     [job.id]
   );
-  const channelIds = cursors.map((c) => c.id);
-  const messageIds = firstBatchOnly ? cursors.flatMap((c) => c.message_ids || []) : null;
-
-  // Per-channel counts and bounds, frozen now (the realtime ingest may add messages while we build).
   const { rows: stats } = await q(
-    `SELECT channel_id::text AS id, count(*)::int AS n, max(id)::text AS max_id, min(created_at) AS first, max(created_at) AS last
-       FROM message WHERE channel_id = ANY($1::bigint[]) AND id > $2 AND ($3::bigint IS NULL OR id < $3)
-         AND ($4::bigint[] IS NULL OR id = ANY($4::bigint[])) GROUP BY channel_id`,
-    [channelIds, after, upper, messageIds]
+    `SELECT em.channel_id::text AS id, count(*)::int AS n, min(m.created_at) AS first, max(m.created_at) AS last
+       FROM export_job_message em JOIN message m ON m.id = em.message_id WHERE em.job_id = $1 GROUP BY em.channel_id`, [job.id]
   );
   const statById = new Map(stats.map((s) => [s.id, s]));
 
-  const urlKeys = includeMedia && firstBatchOnly ? await firstBatchMediaKeys(messageIds) : null;
-  const { media, files } = includeMedia ? await loadMedia(channelIds, urlKeys) : { media: new Map(), files: new Map() };
-  const mediaPath = (url) => (url ? media.get(mediaUrlKey(url))?.path || null : null);
-
-  // Users: authors in scope, DM recipients, friends, the account.
-  const { rows: userRows } = await q(
-    `WITH scoped AS (SELECT raw, author_id FROM message WHERE channel_id = ANY($1::bigint[])
-                       AND ($3::bigint[] IS NULL OR id = ANY($3::bigint[]))),
-          ids AS (
-            SELECT author_id AS id FROM scoped WHERE author_id IS NOT NULL
-            UNION SELECT (m->>'id')::bigint FROM scoped, jsonb_array_elements(scoped.raw->'mentions') AS m
-              WHERE jsonb_typeof(scoped.raw->'mentions') = 'array' AND (m->>'id') ~ '^[0-9]{1,25}$'
-            UNION SELECT (raw->'referenced_message'->'author'->>'id')::bigint FROM scoped
-              WHERE (raw->'referenced_message'->'author'->>'id') ~ '^[0-9]{1,25}$'
-            UNION SELECT unnest(recipient_ids) FROM channel WHERE id = ANY($1::bigint[])
-            UNION SELECT user_id FROM relationship
-            UNION SELECT $2::bigint)
-     SELECT u.id::text, u.username, u.global_name, u.avatar, u.bot, u.raw FROM discord_user u JOIN ids ON ids.id = u.id`,
-    [channelIds, acc.id || "0", messageIds]
-  );
+  const userRows = includeMedia ? await prepareExportMedia(job, { signal }) : await exportUsers(job.id);
+  const { media, files, skipped } = includeMedia ? await loadMedia(job.id) : { media: new Map(), files: new Map(), skipped: 0 };
+  const mediaPath = (url) => media.get(mediaUrlKey(url)?.slice(0, 2000))?.path ?? null;
   const users = {};
   for (const u of userRows) {
     users[u.id] = {
@@ -173,8 +154,13 @@ export async function buildArchive(job, { progress, signal }) {
       first: s?.first ? new Date(s.first).toISOString() : null,
       last: s?.last ? new Date(s.last).toISOString() : null,
       status: statusOf(c),
+      ...(c.history_stop ? { historyStop: c.history_stop } : {}),
     };
   };
+  const threadDiscovery = (c) => !firstBatchOnly && c.kind === "guild" ? { threadDiscovery: {
+    active: { status: c.active_threads_state, error: c.active_threads_error },
+    archived: { status: c.archived_threads_state, error: c.archived_threads_error },
+  } } : {};
   const dms = cursors
     .filter((c) => c.kind === "dm" || c.kind === "group_dm")
     .map((c) => {
@@ -210,6 +196,7 @@ export async function buildArchive(job, { progress, signal }) {
       .sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || String(a.name).localeCompare(String(b.name)))
       .map((c) => ({
         ...entryOf(c),
+        ...threadDiscovery(c),
         parentId: c.parent_id || null,
         position: c.position ?? 0,
         topic: c.topic || null,
@@ -239,19 +226,25 @@ export async function buildArchive(job, { progress, signal }) {
     dms: dms.length,
     messages: stats.reduce((sum, s) => sum + s.n, 0),
     media: files.size,
-    mediaSkipped: [...media.values()].filter((m) => m.status !== "done").length,
+    mediaSkipped: skipped,
     users: Object.keys(users).length,
+    limitedChannels: cursors.filter((c) => c.history_stop === "limit").length,
+    partialChannels: cursors.filter((c) => c.history_stop === "stalled" || c.state === "error").length,
+    failedThreadLists: firstBatchOnly ? 0 : cursors.reduce((n, c) => n + Number(c.active_threads_state === "error") + Number(c.archived_threads_state === "error"), 0),
   };
+  const partialArchive = counts.partialChannels + counts.failedThreadLists + counts.mediaSkipped > 0;
   const manifest = {
     format: "discord-solo-archive/1",
     app: { name: APP_NAME, version: APP_VERSION },
     generatedAt: new Date().toISOString(),
+    partial: partialArchive,
     account: { id: acc.id || null, username: acc.username || null, globalName: acc.global_name || null, avatar: mediaPath(avatarUrl(acc.id, acc.avatar)) },
     options: {
       scope: firstBatchOnly ? "latest" : opts.from || opts.to ? "range" : "all",
       ...(firstBatchOnly ? { messageLimit: FIRST_BATCH_LIMIT } : {}),
+      ...(!firstBatchOnly && guildRows.length ? { serverChannelLimit: SERVER_CHANNEL_MESSAGE_LIMIT } : {}),
       from: opts.from || null,
-      to: opts.to || null,
+      to: effectiveEnd(opts),
       includeMedia,
       includeRequests: opts.includeRequests === true,
       ...(opts.preset ? { preset: opts.preset } : {}),
@@ -311,7 +304,10 @@ export async function buildArchive(job, { progress, signal }) {
   zip.addBuffer(
     Buffer.from(
       JSON.stringify(
-        cursors.map((c) => ({ id: c.id, kind: c.kind, type: c.type, name: c.name, guildId: c.guild_id, parentId: c.parent_id, exportState: c.state, error: c.error, raw: c.raw })),
+        cursors.map((c) => ({ id: c.id, kind: c.kind, type: c.type, name: c.name, guildId: c.guild_id, parentId: c.parent_id, exportState: c.state, error: c.error, raw: c.raw,
+          ...(c.history_stop ? { historyStop: c.history_stop } : {}),
+          ...threadDiscovery(c),
+        })),
         null,
         2
       )
@@ -322,7 +318,7 @@ export async function buildArchive(job, { progress, signal }) {
   const { rows: rels } = await q("SELECT user_id::text, type, nickname, since FROM relationship ORDER BY type, user_id");
   zip.addBuffer(Buffer.from(JSON.stringify(rels, null, 2)), "json/relationships.json");
   zip.addBuffer(
-    Buffer.from(JSON.stringify({ format: manifest.format, app: manifest.app, jobId: job.id, options: manifest.options, counts, startedAt: job.started_at, builtAt: manifest.generatedAt }, null, 2)),
+    Buffer.from(JSON.stringify({ format: manifest.format, app: manifest.app, jobId: job.id, options: manifest.options, partial: partialArchive, counts, startedAt: job.started_at, builtAt: manifest.generatedAt }, null, 2)),
     "json/export.json"
   );
 
@@ -332,8 +328,7 @@ export async function buildArchive(job, { progress, signal }) {
     const s = statById.get(c.id);
     if (!s?.n) continue;
     const pages = Math.ceil(s.n / pageSize);
-    const batchIds = firstBatchOnly ? c.message_ids || [] : null;
-    const iterator = scanChannel(c.id, after, s.max_id, batchIds);
+    const iterator = scanChannel(job.id, c.id);
     for (let n = 1; n <= pages; n += 1) {
       const pageNo = n;
       zip.addReadStreamLazy(`data/c/${c.id}/${pageNo}.js`, { compress: true }, (cb) => {
@@ -354,11 +349,12 @@ export async function buildArchive(job, { progress, signal }) {
     }
     zip.addReadStreamLazy(`json/messages/${c.id}.jsonl`, { compress: true }, (cb) => {
       const gen = async function* () {
-        for await (const row of scanChannel(c.id, after, s.max_id, batchIds)) {
+        for await (const row of scanChannel(job.id, c.id)) {
           const raw = row.raw;
           const local = {};
-          for (const url of urlsOf(raw)) {
-            const p = media.get(mediaUrlKey(url))?.path;
+          for (const { url, kind } of includeMedia ? collectMessageMedia(raw, { includeAvatars: false }) : []) {
+            if (kind !== "attachment" && kind !== "embed") continue;
+            const p = mediaPath(url);
             if (p) local[url] = p;
           }
           yield Buffer.from(`${JSON.stringify({ ...raw, _media: local, ...(row.deleted_at ? { _deleted_at: row.deleted_at } : {}) })}\n`, "utf8");
@@ -379,10 +375,17 @@ export async function buildArchive(job, { progress, signal }) {
   } finally {
     signal?.removeEventListener("abort", onAbort);
   }
-  const zipName = zipNameFor(acc.username);
-  const finalPath = path.join(config.exportDir, `${job.id}.zip`);
-  fs.renameSync(partial, finalPath);
+  const name = zipNameFor(acc.username);
+  const zipName = partialArchive ? name.replace(/\.zip$/, "-parsial.zip") : name;
   const sha256 = hash.digest("hex");
+  // Publish the version in PostgreSQL after the file is complete. The old version stays available until then.
+  const finalPath = path.join(config.exportDir, `${job.id}.${sha256}.zip`);
+  try {
+    fs.renameSync(partial, finalPath);
+  } catch (error) {
+    fs.rmSync(partial, { force: true });
+    throw error;
+  }
   blog.info("archive built", { job: job.id, bytes, messages: counts.messages, media: counts.media });
   return { zipName, zipPath: finalPath, bytes, sha256, counts };
 }
@@ -403,30 +406,17 @@ function tagNames(forumRaw, appliedTags) {
   return tags.filter((t) => ids.has(String(t.id))).map((t) => String(t.name));
 }
 
-function urlsOf(m) {
-  const urls = [];
-  const fromAtt = (list) => {
-    for (const a of Array.isArray(list) ? list : []) if (a?.url) urls.push(a.url);
-  };
-  const fromEmb = (list) => {
-    for (const e of Array.isArray(list) ? list : []) {
-      for (const p of [e?.image, e?.thumbnail]) if (p?.proxy_url || p?.url) urls.push(p.proxy_url || p.url);
-    }
-  };
-  fromAtt(m?.attachments);
-  fromEmb(m?.embeds);
-  for (const s of Array.isArray(m?.message_snapshots) ? m.message_snapshots : []) {
-    fromAtt(s?.message?.attachments);
-    fromEmb(s?.message?.embeds);
-  }
-  return urls;
-}
-
 function readme(manifest) {
   return [
     `${APP_NAME} ${APP_VERSION}: arsip akun Discord / Discord account archive`,
     `Akun / account: ${manifest.account.username || "-"}`,
     `Dibuat / generated: ${manifest.generatedAt}`,
+    ...(manifest.partial ? [
+      "Arsip parsial / Partial archive",
+      `Riwayat parsial / Incomplete histories: ${manifest.counts.partialChannels}`,
+      `Daftar thread gagal / Failed thread listings: ${manifest.counts.failedThreadLists}`,
+      `Media dilewati / Skipped media: ${manifest.counts.mediaSkipped}`,
+    ] : []),
     "",
     "CARA BUKA: ekstrak ZIP ini, lalu buka index.html di browser (tidak butuh internet).",
     "HOW TO OPEN: unzip, then open index.html in a browser (works offline).",

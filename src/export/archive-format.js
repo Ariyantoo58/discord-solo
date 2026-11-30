@@ -14,12 +14,12 @@ const nameOf = (u) => (u ? u.global_name || u.username || undefined : undefined)
 
 function mediaFor(media, url) {
   if (!url) return { p: null, status: "missing" };
-  const entry = media.get(mediaUrlKey(url));
+  const entry = media.get(mediaUrlKey(url)?.slice(0, 2000));
   if (!entry) return { p: null, status: "missing" };
   return { p: entry.path && MEDIA_RE.test(entry.path) ? entry.path : null, status: entry.status };
 }
 
-const SKIP = { too_large: "too_large", failed: "failed", blocked: "blocked", pending: "failed", missing: "disabled" };
+const SKIP = { too_large: "too_large", failed: "failed", blocked: "blocked" };
 
 function attachments(list, media, includeMedia) {
   return (Array.isArray(list) ? list : []).map((a) => {

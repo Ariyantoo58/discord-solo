@@ -15,7 +15,7 @@ export function historyDouble(read) {
         }
         if (!res.data.length) return "done";
         before = res.data.at(-1).id;
-        await onBatch(res.data, before);
+        if (await onBatch(res.data, before) === false) return "done";
         if (firstBatchOnly || BigInt(before) <= BigInt(floor)) return "done";
         query = { before };
       }

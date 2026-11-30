@@ -453,16 +453,32 @@ export function buildApi({ session, monitor, ingest, exporter, catcher, hub, sto
     "/export/:id/download",
     asyncRoute(async (req, res) => {
       if (!UUID.test(req.params.id)) throw new HttpError(400, "invalid_id");
-      const job = await exporter.get(req.params.id);
-      if (!job || job.status !== "done") throw new HttpError(404, "not_ready");
-      const file = exporter.zipPathFor(job);
-      if (!file) throw new HttpError(404, "file_missing");
+      let job = await exporter.get(req.params.id);
+      if (!job?.zip_name) throw new HttpError(404, "not_ready");
+      const openZip = (item) => {
+        const file = item?.zip_name && exporter.zipPathFor(item);
+        return file ? fs.promises.open(file, "r").catch((error) => {
+          if (error.code !== "ENOENT") throw error;
+          return null;
+        }) : null;
+      };
+      let handle = await openZip(job);
+      if (!handle) {
+        // The download can race with publication and cleanup of a newer ZIP.
+        job = await exporter.get(req.params.id);
+        handle = await openZip(job);
+      }
+      if (!handle) throw new HttpError(404, "file_missing");
       const name = /^[A-Za-z0-9._-]{1,120}$/.test(job.zip_name || "") ? job.zip_name : "discord-export.zip";
-      res.setHeader("Content-Type", "application/zip");
-      res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
-      res.setHeader("Content-Length", String(fs.statSync(file).size));
-      res.setHeader("Cache-Control", "no-store");
-      pipeline(fs.createReadStream(file), res).catch(() => {});
+      try {
+        res.setHeader("Content-Type", "application/zip");
+        res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
+        res.setHeader("Content-Length", String((await handle.stat()).size));
+        res.setHeader("Cache-Control", "no-store");
+        await pipeline(handle.createReadStream(), res).catch(() => {});
+      } finally {
+        await handle.close().catch(() => {});
+      }
     })
   );
 

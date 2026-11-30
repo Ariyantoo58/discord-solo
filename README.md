@@ -85,7 +85,10 @@ GET, Export opens the target server first and reuses that view for subsequent th
 per page and follows the saved cursor in history modes. Export waits a random 2–5 seconds between conversations.
 The shared reader pauses for a random 1–2 minutes after every 20 reads, including reads for live catch-up.
 In history modes, Export reads from newest to oldest and saves checkpoints as messages arrive. Opening conversations in Discord Web
-can update their read state. If a conversation's history cannot be completed, use "Lanjutkan" to finish it before downloading.
+can update their read state. Text and announcement channels are capped at the newest 1,000 messages in the selected range.
+Individual conversation, thread listing, or media failures leave a downloadable partial ZIP with the available data and a summary
+of missing parts. Use "Lanjutkan" to retry incomplete histories and thread listings. The latest completed ZIP stays downloadable
+while the replacement is being built.
 
 ## AI (lead filter) through the office gateway
 ```

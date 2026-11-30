@@ -11,7 +11,6 @@ import net from "node:net";
 import path from "node:path";
 import config from "../config.js";
 import { q } from "../db/pool.js";
-import { ACCOUNT_FLAG_CODES } from "../engine/reader.js";
 import log from "../log.js";
 
 const mlog = log.child("[media]");
@@ -304,8 +303,12 @@ export function collectMessageMedia(m, { includeAvatars = true } = {}) {
     if (s?.id && [1, 2, 4].includes(s.format_type)) add(cdnUrl(`/stickers/${s.id}.png`), "sticker", { filename: s.name ?? null });
   }
   const emojiIds = new Set();
-  for (const match of String(m?.content || "").matchAll(/<(a?):[A-Za-z0-9_~]{1,64}:(\d{5,25})>/g)) {
-    emojiIds.add(`${match[2]}:${match[1] ? "gif" : "png"}`);
+  const emojiText = [m?.content, ...(Array.isArray(m?.message_snapshots) ? m.message_snapshots.map((s) => s?.message?.content) : []),
+    ...(Array.isArray(m?.embeds) ? m.embeds.map((e) => e?.description) : [])];
+  for (const value of emojiText) {
+    for (const match of String(value || "").matchAll(/<(a?):[A-Za-z0-9_~]{1,64}:(\d{5,25})>/g)) {
+      emojiIds.add(`${match[2]}:${match[1] ? "gif" : "png"}`);
+    }
   }
   for (const r of Array.isArray(m?.reactions) ? m.reactions : []) {
     if (r?.emoji?.id) emojiIds.add(`${r.emoji.id}:${r.emoji.animated ? "gif" : "png"}`);
@@ -336,17 +339,17 @@ export function guildIconUrl(guildId, hash) {
 }
 
 /** Queue media rows (url_key unique; a re-signed URL refreshes the stored one). Off-allowlist URLs are 'blocked'. */
-export async function queueMedia(items) {
+export async function queueMedia(items, { query = q, preserveExisting = false } = {}) {
   const rows = [];
   const seen = new Set();
   for (const item of items || []) {
-    const key = mediaUrlKey(item.url);
+    const key = mediaUrlKey(item.url)?.slice(0, 2000);
     if (!key || seen.has(key)) continue;
     seen.add(key);
     const blocked = !isAllowedMediaUrl(item.url);
     const tooLarge = !blocked && Number.isFinite(item.declared_size) && item.declared_size > config.media.maxBytes;
     rows.push({
-      url_key: key.slice(0, 2000),
+      url_key: key,
       url: String(item.url).slice(0, 4000),
       kind: item.kind,
       message_id: item.message_id,
@@ -358,16 +361,16 @@ export async function queueMedia(items) {
     });
   }
   if (!rows.length) return 0;
-  const { rowCount } = await q(
+  const { rowCount } = await query(
     `INSERT INTO media (url_key, url, kind, message_id, channel_id, filename, content_type, declared_size, status)
        SELECT r.url_key, r.url, r.kind, r.message_id::bigint, r.channel_id::bigint, r.filename, r.content_type,
               r.declared_size, r.status
          FROM json_to_recordset($1::json) AS r(url_key text, url text, kind text, message_id text, channel_id text,
               filename text, content_type text, declared_size bigint, status text)
-     ON CONFLICT (url_key) DO UPDATE SET url = EXCLUDED.url,
+     ON CONFLICT (url_key) ${preserveExisting ? "DO NOTHING" : `DO UPDATE SET url = EXCLUDED.url,
        message_id = COALESCE(media.message_id, EXCLUDED.message_id), channel_id = COALESCE(media.channel_id, EXCLUDED.channel_id),
        status = CASE WHEN media.status = 'failed' AND media.attempts < 3 THEN 'pending' ELSE media.status END,
-       updated_at = now()`,
+       updated_at = now()`}`,
     [JSON.stringify(rows)]
   );
   return rowCount;
@@ -383,15 +386,13 @@ export async function queueMedia(items) {
  * thrown after the workers end. A flag answer to an expired-link refresh stops the same way instead of being taken
  * for "no fresh link".
  */
-export async function downloadPendingMedia({ channelIds = null, urlKeys = null, limit = 1000, concurrency = config.media.concurrency, refreshUrl = null, signal, onItem, shouldStop = () => null } = {}) {
-  const selection = urlKeys ? "AND url_key = ANY($2::text[])" : channelIds ? "AND (channel_id = ANY($2::bigint[]) OR kind IN ('avatar', 'icon'))" : "";
+export async function downloadPendingMedia({ jobId, limit = 1000, concurrency = config.media.concurrency, refreshUrl = null, signal, shouldStop = () => null }) {
   const { rows } = await q(
-    `SELECT id, url, kind, filename, channel_id::text, message_id::text, attempts FROM media
-      WHERE status = 'pending' ${selection}
-      ORDER BY id LIMIT $1`,
-    selection ? [limit, urlKeys ?? channelIds] : [limit]
+    `SELECT m.id, m.url, m.url_key, m.kind, m.filename, r.channel_id::text, r.message_id::text
+       FROM export_job_media r JOIN media m USING (url_key)
+      WHERE r.job_id = $1 AND m.status = 'pending' ORDER BY m.id LIMIT $2`,
+    [jobId, limit]
   );
-  const counts = { done: 0, failed: 0, tooLarge: 0, blocked: 0 };
   let index = 0;
   let diskChecked = 0;
   let stopError = null;
@@ -419,11 +420,10 @@ export async function downloadPendingMedia({ channelIds = null, urlKeys = null, 
              WHERE id = $1`,
             [row.id, result.sha256, result.ext, result.bytes, result.contentType]
           );
-          counts.done += 1;
           break;
         } catch (error) {
           // A cancel is not a failure: the file stays pending and a resumed job downloads it (review #21).
-          if (signal?.aborted) return;
+          if (signal?.aborted || stopError) return;
           const code = error?.code || "network";
           if (!refreshed && refreshUrl && /^http_(403|404|410)$/.test(code) && /[?&]ex=/.test(url)) {
             refreshed = true;
@@ -431,12 +431,10 @@ export async function downloadPendingMedia({ channelIds = null, urlKeys = null, 
             try {
               fresh = await refreshUrl(row);
             } catch (refreshError) {
-              if (ACCOUNT_FLAG_CODES.includes(refreshError?.code) || signal?.aborted) {
-                stopError = signal?.aborted ? null : refreshError; // the row stays pending
-                return;
-              }
-              fresh = null;
+              if (!signal?.aborted) stopError ??= refreshError;
+              return;
             }
+            if (signal?.aborted || stopError) return;
             if (fresh && fresh !== url) {
               url = fresh;
               await q("UPDATE media SET url = $2 WHERE id = $1", [row.id, fresh]);
@@ -448,17 +446,13 @@ export async function downloadPendingMedia({ channelIds = null, urlKeys = null, 
             "UPDATE media SET status = $2, error = $3, attempts = attempts + 1, updated_at = now() WHERE id = $1",
             [row.id, status, code]
           );
-          if (status === "too_large") counts.tooLarge += 1;
-          else if (status === "blocked") counts.blocked += 1;
-          else counts.failed += 1;
           if (status === "failed") mlog.warn("download failed", { kind: row.kind, code });
           break;
         }
       }
-      onItem?.(counts);
     }
   };
-  await Promise.all(Array.from({ length: Math.max(1, concurrency) }, () => worker()));
+  await Promise.all(Array.from({ length: Math.max(1, concurrency) }, () => worker().catch((error) => { stopError ??= error; })));
   if (stopError) throw stopError;
-  return { ...counts, attempted: rows.length };
+  return rows.length;
 }
