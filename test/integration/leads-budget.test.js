@@ -2,9 +2,11 @@
 // (discord_solo_test) + the AI stub with gateway-wide failure modes. Every case fails on 2b3d52f.
 import { EventEmitter } from "node:events";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { claudeCompletion } from "../../src/ai/claude-cli.js";
+import { ClaudeError, claudeCompletion } from "../../src/ai/claude-cli.js";
 import { migrate } from "../../src/db/migrate.js";
 import { q } from "../../src/db/pool.js";
+import { chatCompletion } from "../../src/leads/ai-client.js";
+import { createFilter } from "../../src/leads/ai-filters.js";
 import { Catcher } from "../../src/leads/catcher.js";
 import { ensureLeadFilterSeeded, invalidateLeadFilterCache } from "../../src/leads/filter-store.js";
 import { loadWatch, setWatch, watchInfo } from "../../src/monitor/watch.js";
@@ -96,19 +98,25 @@ describe("B4: leads are an explicit opt-in per channel", () => {
     catcher.stop();
   });
 
-  it("posts older than the moment leads were turned on (a gap backfill of old history) are never judged", async () => {
-    await setWatch([{ channelId: "603", leads: true }]);
+  it("backfilled posts before activation are excluded from Leads and Filter AI, even within one second", async () => {
+    const filter = await createFilter({ name: "Sebelum watch", instruction: "harga developer" });
+    await setWatch([{ channelId: "603", leads: true, filters: [filter.id] }]);
     await loadWatch();
     const info = await watchInfo("603");
     expect(info.leadsSince).toBeTruthy();
     const catcher = new Catcher({ hub: null, ingest, caps: { perHour: 50, perDay: 500 } });
     const before = chatCalls();
-    await catcher.onMessage(post("Hiring: Godot dev, $300 (posted last week)", { channelId: "603", ms: Date.now() - 7 * 86_400_000, decision: { ...info, store: true } }));
-    await catcher.onMessage(post("Hiring: Godot dev, $300 (posted now)", { channelId: "603", decision: { ...info, store: true } }));
+    const activatedAt = Date.parse(info.leadsSince);
+    const backfill = (content, ms) => ({ ...post(content, { channelId: "603", ms, decision: info }), source: "backfill" });
+    await catcher.onMessage(backfill("Hiring: Godot developer, harga $300 (posted last week)", activatedAt - 7 * 86_400_000));
+    await catcher.onMessage(backfill("Hiring: Godot developer, harga $300 (posted just before watch)", activatedAt - 500));
+    await catcher.onMessage(backfill("Hiring: Godot developer, harga $300 (posted after watch)", activatedAt + 500));
     await drain(catcher, 5);
     const { rows } = await q("SELECT body FROM lead");
-    expect(rows.map((r) => r.body)).toEqual([expect.stringContaining("posted now")]);
-    expect(chatCalls() - before).toBe(1);
+    expect(rows.map((r) => r.body)).toEqual([expect.stringContaining("posted after watch")]);
+    const { rows: hits } = await q("SELECT body FROM filter_hit WHERE filter_id = $1", [filter.id]);
+    expect(hits.map((r) => r.body)).toEqual([expect.stringContaining("posted after watch")]);
+    expect(chatCalls() - before).toBe(2);
     // Turning leads off and on again moves leads_since; keeping them on does not.
     const first = (await q("SELECT leads_since FROM watch WHERE channel_id = 603")).rows[0].leads_since;
     await sleep(20);
@@ -202,6 +210,7 @@ describe("B4: gateway errors pause every call (no retry storm) and never burn a 
 
   it("an expired Claude login (401) pauses calls and keeps leads queued", async () => {
     const catcher = new Catcher({ hub: null, ingest, caps: { perHour: 100, perDay: 1000 }, backoff: { baseMs: 1000, maxMs: 60_000 } });
+    await q("UPDATE claude_account SET checked_at = '2026-12-01T01:00:00.123456Z' WHERE id = $1", [accountId]);
     ai.setMode("auth401");
     for (let i = 0; i < 3; i += 1) await catcher.onMessage(post(`Hiring: Unity dev #${i}, $${400 + i}`));
     await drain(catcher, 10);
@@ -213,6 +222,16 @@ describe("B4: gateway errors pause every call (no retry storm) and never burn a 
     expect(status.breaker).toMatchObject({ code: "auth" });
     expect((await q("SELECT status FROM claude_account WHERE id = $1", [accountId])).rows[0].status).toBe("expired");
     catcher.stop();
+  });
+
+  it("an earlier failed call does not expire a Claude profile checked again while the call was in flight", async () => {
+    await q("UPDATE claude_account SET checked_at = '2026-12-01T01:00:00.123456Z' WHERE id = $1", [accountId]);
+    vi.mocked(claudeCompletion).mockImplementationOnce(async () => {
+      await q("UPDATE claude_account SET checked_at = checked_at + interval '1 microsecond' WHERE id = $1", [accountId]);
+      throw new ClaudeError(401, "claude_login_required");
+    });
+    await expect(chatCompletion({}, {})).rejects.toMatchObject({ status: 401 });
+    expect((await q("SELECT status FROM claude_account WHERE id = $1", [accountId])).rows[0].status).toBe("active");
   });
 
   it("makes no AI call when no lead is waiting", async () => {

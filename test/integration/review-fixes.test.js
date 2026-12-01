@@ -105,8 +105,10 @@ describe("review HIGH 2: a channel found after READY is measured from before the
     h.app.catchup.stats.pausedUntil = null;
     h.app.catchup.kick();
     await waitUntil(() => has(post.starter.id), { timeoutMs: 15_000, label: "the post's first message caught up" });
-    const { rows } = await q("SELECT source FROM lead WHERE message_id = $1", [post.starter.id]);
-    expect(rows[0]?.source).toBe("gap_backfill");
+    await waitUntil(async () => {
+      const { rows } = await q("SELECT source FROM lead WHERE message_id = $1", [post.starter.id]);
+      return rows[0]?.source === "gap_backfill";
+    }, { timeoutMs: 5_000, label: "the forum starter queued as a lead from gap backfill" });
   }, 60_000);
 
   it("REVIEW: threads Solo first hears of by THREAD_LIST_SYNC are caught up (what they got while Solo was away)", async () => {

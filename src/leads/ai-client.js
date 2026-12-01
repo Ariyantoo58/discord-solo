@@ -17,7 +17,7 @@ async function selectedClaudeAccountId() {
 
 async function activeClaudeAccount(id = null) {
   if (!id) return null;
-  const { rows } = await q("SELECT id, checked_at FROM claude_account WHERE id = $1 AND status = 'active'", [id]);
+  const { rows } = await q("SELECT id, checked_at::text AS checked_at FROM claude_account WHERE id = $1 AND status = 'active'", [id]);
   return rows[0] ?? null;
 }
 
@@ -74,7 +74,8 @@ export async function chatCompletion(payload, { signal, timeoutMs = config.ai.ti
     if (controller.signal.aborted) throw new AiError("timed out", 504);
     if (!(error instanceof ClaudeError)) throw new AiError(error?.message || "transport", null);
     if (error.status === 401) {
-      await q("UPDATE claude_account SET status = 'expired' WHERE id = $1 AND checked_at IS NOT DISTINCT FROM $2", [account.id, account.checked_at])
+      // Keep PostgreSQL's timestamp precision when checking for a newer login check.
+      await q("UPDATE claude_account SET status = 'expired' WHERE id = $1 AND checked_at IS NOT DISTINCT FROM $2::timestamptz", [account.id, account.checked_at])
         .catch(() => log.warn("Claude account status could not be updated", { accountId: account.id }));
     }
     throw new AiError(error.code, error.status);

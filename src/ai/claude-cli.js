@@ -7,6 +7,7 @@ import config from "../config.js";
 
 const exec = promisify(execFile);
 export const claudeProfilePath = (id) => path.join(config.dataDir, "claude-cli", "accounts", id);
+const isolatedOptions = ["--safe-mode", "--setting-sources", ""];
 const inherited = new Set([
   "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
   "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA", "HOMEDRIVE", "HOMEPATH", "HOME", "TMP", "TEMP", "TMPDIR",
@@ -17,6 +18,8 @@ function claudeEnv(dir) {
   return {
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) => inherited.has(key.toUpperCase()))),
     CLAUDE_CONFIG_DIR: dir,
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    ENABLE_CLAUDEAI_MCP_SERVERS: "false",
   };
 }
 
@@ -31,7 +34,7 @@ export class ClaudeError extends Error {
 export async function claudeAuthStatus(dir, { signal } = {}) {
   let stdout;
   try {
-    ({ stdout } = await exec(config.claude.cliPath, ["--safe-mode", "auth", "status", "--json"], {
+    ({ stdout } = await exec(config.claude.cliPath, [...isolatedOptions, "auth", "status", "--json"], {
       cwd: dir,
       env: claudeEnv(dir),
       windowsHide: true,
@@ -86,7 +89,7 @@ export async function claudeCompletion(id, payload, { signal }) {
     if (!(await claudeAuthStatus(dir, { signal })).loggedIn) throw new ClaudeError(401, "claude_login_required");
     await writeFile(promptPath, system.content, { mode: 0o600 });
     const args = [
-      "-p", "--output-format", "json", "--no-session-persistence", "--safe-mode", "--tools", "",
+      "-p", "--output-format", "json", "--no-session-persistence", ...isolatedOptions, "--disable-slash-commands", "--tools", "",
       "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--max-turns", "3",
       "--system-prompt-file", promptPath, "--json-schema", JSON.stringify(schema),
     ];
