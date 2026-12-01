@@ -158,6 +158,8 @@ export interface LeadsStatus {
 }
 
 export interface ExportEstimate {
+	messageLimit?: number;
+	serverChannelLimit?: number;
 	dms: number;
 	channels: number;
 	noAccess: number;
@@ -169,8 +171,9 @@ export interface ExportEstimate {
 	messages?: { known: number; likely: number };
 	unknownChannels?: number;
 	calls?: { min: number; likely: number; threadListings: number; mediaRefresh: number };
-	media?: { known: number; likely: number };
-	duration?: { minMs: number; likelyMs: number };
+	media?: { known: number; likely: number; cached?: number; pending?: number; skipped?: number;
+		knownDownloadBytes?: number; unknownDownloadSizes?: number; lowerBound?: boolean };
+	duration?: { minMs: number; likelyMs: number; basis?: "estimated" | "minimum"; mediaMs?: number; buildMs?: number };
 	caps?: { perHour: number; perDay: number; paceMs: number };
 	observationHours?: number;
 }
@@ -183,10 +186,8 @@ export interface AccessHelp {
 }
 
 export interface AiInfo {
-	mode: "office" | "own";
-	office: { configured: boolean; host: string | null; reachable?: boolean };
-	own: { configured: boolean; baseUrl?: string | null; model?: string | null; keyLast4?: string | null };
-	secretKeyConfigured: boolean;
+	mode: "claude";
+	claude: { configured: boolean; accountId: string | null; accounts: { id: string; label: string | null; email: string | null }[] };
 }
 
 export interface FeedItem {
@@ -221,12 +222,14 @@ export interface ExportJob {
 	id: string;
 	status: "queued" | "running" | "done" | "failed" | "cancelled";
 	phase: string | null;
+	canRetryMedia?: boolean;
 	options: {
-		scope?: "recent" | "range" | "all";
+		scope?: "latest" | "recent" | "range" | "all";
 		days?: number;
 		servers?: "none" | "selected" | "all";
 		from?: string | null;
 		to?: string | null;
+		historyUntil?: string;
 		includeMedia?: boolean;
 		includeDms?: boolean;
 		includeRequests?: boolean;
@@ -238,15 +241,22 @@ export interface ExportJob {
 		phase?: string;
 		channelsTotal?: number;
 		channelsDone?: number;
+		limitedChannels?: number;
+		partialChannels?: number;
 		threadParents?: number;
 		threadParentsDone?: number;
+		threadDiscovery?: { done: number; noAccess: number; failed: number };
 		messages?: number;
-		current?: { channelId: string; name?: string; fetched?: number; step?: string };
-		media?: { done: number; failed: number; tooLarge: number; blocked: number };
+		current?: { channelId: string; name?: string; fetched?: number; step?: string; pages?: number };
+		media?: { done: number; pending?: number; failed: number; tooLarge: number; blocked: number };
+		mediaRetry?: boolean;
+		mediaRetryResult?: "updated" | "unchanged";
 		build?: { chunksDone: number; chunksTotal: number };
 		error?: string | null;
 		flag?: { kind: string | null; status: number | null; discordCode: number | null };
 		pausedFor?: string | null;
+		incompleteChannels?: number;
+		incompleteNames?: string[];
 		retryAt?: string | null;
 		counts?: Record<string, number>;
 		reader?: { requests: number; rateLimited: number };

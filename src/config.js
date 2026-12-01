@@ -56,6 +56,7 @@ function load() {
     o.replace(/\/+$/, "")
   );
 
+  const conversationDelayMaxMs = int("EXPORT_CONVERSATION_DELAY_MAX_MS", testMode ? 0 : 5_000, { min: 0, max: 600_000 });
   return Object.freeze({
     testMode,
     host,
@@ -71,7 +72,6 @@ function load() {
     exportDir: path.join(dataDir, "exports"),
     webDir: path.resolve(str("WEB_DIR", "./web/dist")),
     logLevel: str("LOG_LEVEL", "info"),
-    secretKey: str("SOLO_SECRET_KEY", ""),
     auth: Object.freeze({
       // __Host- (HTTPS only): bound to this exact host, never sent to other ports / subdomains.
       cookieName: bool("COOKIE_SECURE", false) ? "__Host-solo_sid" : "solo_sid",
@@ -140,9 +140,9 @@ function load() {
     reader: Object.freeze({
       minIntervalMs: int("READER_MIN_INTERVAL_MS", 900, { min: 0 }),
       jitterMs: int("READER_JITTER_MS", 600, { min: 0 }),
-      pauseEvery: int("READER_PAUSE_EVERY", 40, { min: 0 }),
-      pauseMinMs: int("READER_PAUSE_MIN_MS", 4000, { min: 0 }),
-      pauseMaxMs: int("READER_PAUSE_MAX_MS", 8000, { min: 0 }),
+      pauseEvery: int("READER_PAUSE_EVERY", 20, { min: 0 }),
+      pauseMinMs: int("READER_PAUSE_MIN_MS", 60_000, { min: 0 }),
+      pauseMaxMs: int("READER_PAUSE_MAX_MS", 120_000, { min: 0 }),
       timeoutMs: int("READER_TIMEOUT_MS", 30_000, { min: 1000 }),
       maxRetries: int("READER_MAX_RETRIES", 5, { min: 0, max: 20 }),
       // B6: this many 403 answers in a row (different channels: a channel is never re-read after a 403) = Discord is
@@ -188,21 +188,19 @@ function load() {
     exporter: Object.freeze({
       pageSize: int("EXPORT_PAGE_SIZE", 500, { min: 50, max: 5000 }),
       minFreeBytes: int("EXPORT_MIN_FREE_BYTES", 2 * 1024 * 1024 * 1024, { min: 0 }),
-      // B6: the default scope = DMs of the last N days; servers and full history are an explicit choice.
-      defaultDays: int("EXPORT_DEFAULT_DAYS", 30, { min: 1, max: 3650 }),
+      // Default length of the optional recent-days scope.
+      defaultDays: int("EXPORT_DEFAULT_DAYS", 7, { min: 1, max: 3650 }),
+      conversationDelayMinMs: int("EXPORT_CONVERSATION_DELAY_MIN_MS", Math.min(2_000, conversationDelayMaxMs), { min: 0, max: conversationDelayMaxMs }),
+      conversationDelayMaxMs,
     }),
     ai: Object.freeze({
-      baseUrl: str("AI_BASE_URL", "").replace(/\/+$/, ""),
-      apiKey: str("AI_API_KEY", ""),
-      // When set, every office-gateway request goes through this unix socket (the local end of the SSH tunnel to
-      // jala's claude-servers); AI_BASE_URL then only supplies the scheme + path prefix.
-      socketPath: str("AI_SOCKET_PATH", ""),
       timeoutMs: int("AI_TIMEOUT_MS", 5 * 60 * 1000, { min: 1000 }),
       leadFilterSeedFile: path.resolve(str("LEAD_FILTER_SEED_FILE", "./seed/lead_filter_seed.json")),
     }),
-    // B4: the lead catcher shares the office AI gateway (jala's own key and quota) and must never starve jala's lead
-    // pipeline: hard caps on AI calls (every real gateway call counts, failed ones too), and a pause after gateway
-    // errors that doubles up to the max. 0 = no AI calls at all.
+    claude: Object.freeze({
+      cliPath: str("CLAUDE_CLI_PATH", process.platform === "win32" ? "claude.exe" : "claude"),
+    }),
+    // Hard caps on Claude Code calls, including failures. 0 keeps new items queued.
     leads: Object.freeze({
       maxCallsPerHour: int("LEADS_AI_MAX_PER_HOUR", 30, { min: 0, max: 10_000 }),
       maxCallsPerDay: int("LEADS_AI_MAX_PER_DAY", 200, { min: 0, max: 100_000 }),

@@ -30,7 +30,7 @@ Media paths always match `^media/[0-9a-f]{2}/[0-9a-f]{64}\.[a-z0-9]{1,8}$`; anyt
   "app": { "name": "Discord Solo", "version": "0.1.0" },
   "generatedAt": "2026-11-19T10:00:00.000Z",
   "account": { "id": "1", "username": "solo", "globalName": "Solo" , "avatar": "media/ab/<sha>.png" },  // avatar may be null
-  "options": { "scope": "all", "from": null, "to": null, "includeMedia": true, "guildIds": null },   // scope "all" | "range"
+  "options": { "scope": "all", "from": null, "to": "2026-11-19T09:00:00.000Z", "includeMedia": true, "guildIds": null },
   "counts": { "guilds": 3, "channels": 40, "threads": 30, "dms": 5, "messages": 12345, "media": 300, "mediaSkipped": 2, "users": 200 },
   "pageSize": 500,
   "dms": [
@@ -58,6 +58,17 @@ its `threads`. Order in the arrays = the order to show (the builder sorts by pos
 
 Optional: `"roles": { "<roleId>": { "n": "role name" } }` (for `<@&id>` mentions). `dms` are ordered by newest
 activity first.
+
+For history exports, `options.from` and `options.to` record the effective inclusive bounds. A null bound is open.
+New archives omit channels without access and their threads. Categories are included when they contain an exported channel.
+The `latest` scope captures the newest 50 messages per conversation, or all available messages in a shorter conversation.
+The archive records `options.messageLimit` as 50. The same `options` are stored in
+`json/export.json`. Server channels in `json/channels.json` can have `threadDiscovery.active` and
+`threadDiscovery.archived` entries containing a `status` and an `error` independent of message history.
+`options.serverChannelLimit` records the limit for ordinary server channels. An optional `historyStop` value of `limit`
+or `stalled` in the manifest and `json/channels.json` records why an individual channel's history ended early.
+`partial` is true in the manifest and `json/export.json` when a conversation history, thread listing, or requested media file
+could not be completed. `counts.partialChannels`, `counts.failedThreadLists`, and `counts.mediaSkipped` summarize those results.
 
 ## users
 `{ "<userId>": { "n": "display name", "u": "username", "a": "media/…" | null, "b": true } }` (`b` only for bots).

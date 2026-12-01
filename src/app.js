@@ -9,6 +9,7 @@ import { migrate } from "./db/migrate.js";
 import { closeDb, q } from "./db/pool.js";
 import { DiscordSession } from "./engine/session.js";
 import { ExportRunner } from "./export/runner.js";
+import { createClaudeAccounts } from "./http/claude-accounts.js";
 import { csrfGuard, errorHandler, hostGuard, requireAuth, securityHeaders } from "./http/middleware.js";
 import { buildApi, mediaHandler } from "./http/routes.js";
 import { Catcher } from "./leads/catcher.js";
@@ -49,6 +50,7 @@ export async function createApp({
   }
 
   const hub = createHub();
+  const claudeAccounts = createClaudeAccounts();
   const session = new DiscordSession({
     getAccount: async () => ({ discordUserId: (await getAccount()).discord_user_id || null }),
     saveIdentity: (user) => saveAccountIdentity(user),
@@ -121,7 +123,7 @@ export async function createApp({
   app.set("etag", false);
   app.use(securityHeaders);
   app.use(hostGuard);
-  app.use("/api", csrfGuard, buildApi({ session, monitor, ingest, exporter, catcher, hub, storage, unblockReader }));
+  app.use("/api", csrfGuard, buildApi({ session, monitor, ingest, exporter, catcher, hub, claudeAccounts, storage, unblockReader }));
   app.get("/media/:dir/:file", requireAuth, mediaHandler());
   if (fs.existsSync(config.webDir)) {
     app.use(express.static(config.webDir, { index: false, maxAge: "1h" }));
@@ -165,6 +167,7 @@ export async function createApp({
       catcher.stop();
       monitor.stop();
       storage.stop();
+      await claudeAccounts.close();
       await exporter.shutdown().catch((error) => log.warn("export shutdown failed", { error }));
       clearInterval(budgetTimer);
       await saveBudget();

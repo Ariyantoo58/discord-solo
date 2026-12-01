@@ -1,7 +1,7 @@
 // R3 (0.3.0): the owner's own AI filters ("other AI-specific filtering"). A filter = a name + an instruction in plain
 // words (e.g. "pesan yang minta harga atau penawaran"), assigned to any watched channel or DM (watch_filter). Every
-// new post there is judged by the same AI path as THE lead filter (office gateway or the owner's own key), under the
-// SAME hourly / daily caps (one shared budget, counted in ai_call) and the same gateway-error pause, with a strict JSON
+// new post there is judged by the same Claude Code account as the lead filter, under the same
+// hourly / daily caps (one shared budget, counted in ai_call) and retry pause, with a strict JSON
 // schema. The message is always stored before any AI call: an AI error never loses it (the row waits or retries).
 import crypto from "node:crypto";
 import { q } from "../db/pool.js";

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText } from "../api";
+import { EmptyState, Icon, SectionHeading } from "../components/Ui";
 import { connectionLabel, fmtTime } from "../format";
 import type { AiFilter, FeedItem, Status, Structure } from "../types";
 import { socket } from "../ws";
@@ -28,7 +29,7 @@ interface Pick {
 function AiChoices({ id, pick, filters, onLeads, onFilter }: { id: string; pick: Pick; filters: AiFilter[]; onLeads: () => void; onFilter: (f: string) => void }) {
 	return (
 		<span className="ai-choices">
-			<label className="small muted" title="Setiap post baru di sini dinilai oleh filter lead (AI kantor)">
+			<label className="small muted" title="Nilai pesan baru dengan filter Leads">
 				<input type="checkbox" checked={pick.leads} onChange={onLeads} data-testid={`leads-${id}`} /> leads (AI)
 			</label>
 			{filters.map((f) => (
@@ -39,7 +40,7 @@ function AiChoices({ id, pick, filters, onLeads, onFilter }: { id: string; pick:
 			))}
 			{(pick.leads || pick.filters.size > 0) && (
 				<span className="small warn-text" data-testid={`leads-warning-${id}`}>
-					Setiap pesan baru di sini dikirim ke AI kantor (kuota bersama jala).
+					Pesan baru di percakapan ini akan dinilai oleh Claude Code.
 				</span>
 			)}
 		</span>
@@ -53,14 +54,17 @@ function WatchPicker({ onSaved }: { onSaved: () => void }) {
 	const [filter, setFilter] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [msg, setMsg] = useState<string | null>(null);
+	const [loadError, setLoadError] = useState<string | null>(null);
 
-	useEffect(() => {
-		api<Structure>("/structure").then((s) => {
+	const loadStructure = useCallback(() => {
+		setLoadError(null);
+		void api<Structure>("/structure").then((s) => {
 			setStructure(s);
 			setSelected(new Map(s.watch.map((w) => [w.channelId, { leads: w.leads, filters: new Set(w.filters || []) }])));
 			setOpen(new Set(s.watch.map((w) => w.guildId || "dm")));
-		});
+		}).catch((e) => setLoadError(errorText(e)));
 	}, []);
+	useEffect(loadStructure, [loadStructure]);
 
 	const byGuild = useMemo(() => {
 		const map = new Map<string, Structure["channels"]>();
@@ -72,11 +76,13 @@ function WatchPicker({ onSaved }: { onSaved: () => void }) {
 		return map;
 	}, [structure]);
 
-	if (!structure) return <p className="muted">Memuat daftar server dan DM...</p>;
+	if (!structure) return loadError ? (
+		<p className="notice bad" role="alert">{loadError} <button className="text-button" type="button" onClick={loadStructure}>Coba lagi</button></p>
+	) : <p className="muted" role="status">Memuat daftar server dan DM…</p>;
 	const f = filter.trim().toLowerCase();
 	const filters = structure.filters || [];
 
-	// B4: watching never turns the AI on; "leads" and each custom filter are separate, explicit ticks (shared office AI).
+	// Watching and assigning AI filters are separate choices.
 	const toggle = (id: string) =>
 		setSelected((prev) => {
 			const next = new Map(prev);
@@ -118,7 +124,6 @@ function WatchPicker({ onSaved }: { onSaved: () => void }) {
 				method: "PUT",
 				body: { items: [...selected].map(([channelId, p]) => ({ channelId, leads: p.leads, filters: [...p.filters] })) },
 			});
-			setMsg("Tersimpan.");
 			onSaved();
 		} catch (e) {
 			setMsg(errorText(e));
@@ -133,22 +138,21 @@ function WatchPicker({ onSaved }: { onSaved: () => void }) {
 
 	return (
 		<div className="watch-picker" data-testid="watch-picker">
-			<div className="row gap">
-				<input placeholder="Cari server / channel / DM" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Cari server atau channel" />
+			<div className="row gap wrap watch-search">
+				<div className="search-field"><Icon name="search" /><input type="search" placeholder="Cari server, channel, atau DM" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Cari server atau channel" /></div>
 				<button className="btn primary" type="button" onClick={save} disabled={busy} data-testid="watch-save">
-					Simpan ({selected.size})
+					{busy ? "Menyimpan…" : `Simpan pantauan (${selected.size})`}
 				</button>
-				{msg && <span className="muted small">{msg}</span>}
 			</div>
+			{msg && <p className="notice bad small" role="alert">{msg}</p>}
 			<p className="hint small" data-testid="leads-hint">
-				Semua pesan masuk sudah disimpan dan tampil di Live. "Dipantau" = muncul di tampilan "Dipantau saja" dan disusul lebih dulu. Centang "leads (AI)" atau
-				filter AI hanya di channel / DM yang perlu: setiap pesan baru di sana dinilai AI kantor (kuota bersama jala).
-				{filters.length === 0 ? " Filter AI sendiri dibuat di tab Filter AI." : ""}
+				Pilih percakapan untuk dipantau. Centang Leads atau nama filter pada percakapan yang ingin dinilai Claude.
+				{filters.length === 0 && <> Buat aturan baru di <a href="#/filter">Filter AI</a>.</>}
 			</p>
 			<ul className="tree">
 				<li>
 					<button type="button" className="tree-head" aria-expanded={dmsOpen} onClick={() => toggleOpen("dm")} data-testid="watch-dm-head">
-						{dmsOpen ? "▾" : "▸"} DM & grup DM ({structure.dms.length})
+						<Icon name="chevron" /> DM & grup DM ({dms.length})
 					</button>
 					{dmsOpen && (
 						<ul>
@@ -177,7 +181,7 @@ function WatchPicker({ onSaved }: { onSaved: () => void }) {
 						return (
 							<li key={g.id}>
 								<button type="button" className="tree-head" aria-expanded={isOpen} onClick={() => toggleOpen(g.id)}>
-									{isOpen ? "▾" : "▸"} {g.name || g.id} {g.needsSubscription && <span className="tag">besar</span>}
+									<Icon name="chevron" /> {g.name || g.id} {g.needsSubscription && <span className="tag">besar</span>}
 								</button>
 								{isOpen && (
 									<ul>
@@ -204,15 +208,16 @@ function WatchPicker({ onSaved }: { onSaved: () => void }) {
 
 type Kind = "" | "dm" | "watched";
 
-export function LivePage({ status }: { status: Status | null }) {
+export function LivePage({ status, openWatch = false }: { status: Status | null; openWatch?: boolean }) {
 	const [items, setItems] = useState<FeedItem[]>([]);
 	const [kind, setKind] = useState<Kind>("");
 	const [guildId, setGuildId] = useState("");
 	const [channelId, setChannelId] = useState("");
 	const [structure, setStructure] = useState<Structure | null>(null);
 	const [loading, setLoading] = useState(false);
+	const [feedError, setFeedError] = useState<string | null>(null);
 	const [more, setMore] = useState(true);
-	const [showPicker, setShowPicker] = useState(false);
+	const [showPicker, setShowPicker] = useState(openWatch);
 	const pending = useRef<FeedItem[]>([]);
 	// a thread looked up after its first message was pushed: its names / "dipantau" for rows that arrive afterwards too
 	const patches = useRef<Map<string, Partial<FeedItem>>>(new Map());
@@ -220,6 +225,9 @@ export function LivePage({ status }: { status: Status | null }) {
 	// and messages pushed while it was on its way are kept when they are newer than its first row
 	const loadSeq = useRef(0);
 	const pushedSince = useRef<FeedItem[]>([]);
+	useEffect(() => {
+		if (openWatch) setShowPicker(true);
+	}, [openWatch]);
 
 	const loadStructure = useCallback(() => {
 		api<Structure>("/structure", { background: true })
@@ -233,6 +241,7 @@ export function LivePage({ status }: { status: Status | null }) {
 			const seq = ++loadSeq.current;
 			if (!before) pushedSince.current = [];
 			setLoading(true);
+			setFeedError(null);
 			try {
 				const qs = new URLSearchParams({
 					limit: "50",
@@ -255,6 +264,8 @@ export function LivePage({ status }: { status: Status | null }) {
 					setItems([...newer, ...rows].sort(byIdDesc));
 				}
 				setMore(rows.length === 50);
+			} catch (e) {
+				if (seq === loadSeq.current) setFeedError(errorText(e));
 			} finally {
 				if (seq === loadSeq.current) setLoading(false);
 			}
@@ -333,64 +344,71 @@ export function LivePage({ status }: { status: Status | null }) {
 
 	return (
 		<div className="stack">
-			<section className="card">
-				<div className="row between wrap">
-					<h2>Live</h2>
-					<div className="row gap wrap">
-						<div className="seg" role="group" aria-label="Sumber">
-							{(
-								[
-									["", "Semua"],
-									["dm", "DM"],
-									["watched", "Dipantau saja"],
-								] as [Kind, string][]
-							).map(([k, label]) => (
-								<button key={k} type="button" className={kind === k ? "active" : ""} onClick={() => setKind(k)} data-testid={`feed-kind-${k || "all"}`}>
-									{label}
-								</button>
-							))}
-						</div>
-						<select
-							value={guildId}
-							onChange={(e) => {
-								setGuildId(e.target.value);
-								setChannelId("");
-							}}
-							aria-label="Server"
-							data-testid="feed-guild"
-						>
-							<option value="">Semua server</option>
-							{guilds.map((g) => (
-								<option key={g.id} value={g.id}>
-									{g.name || g.id}
+			<section className="card live-controls">
+				<div className="row between wrap section-toolbar">
+					<SectionHeading icon="live" title="Sumber pesan" />
+					<button className={`btn ${showPicker ? "soft" : "primary"}`} type="button" aria-expanded={showPicker} onClick={() => setShowPicker((v) => !v)} data-testid="btn-watch">
+						<Icon name={showPicker ? "close" : "settings"} /> {showPicker ? "Tutup pilihan" : "Atur pantauan"}
+					</button>
+				</div>
+				<div className="row gap wrap live-toolbar">
+					<div className="seg" role="group" aria-label="Sumber">
+						{(
+							[
+								["", "Semua"],
+								["dm", "DM"],
+								["watched", "Dipantau saja"],
+							] as [Kind, string][]
+						).map(([k, label]) => (
+							<button key={k} type="button" aria-pressed={kind === k} className={kind === k ? "active" : ""} onClick={() => {
+								setKind(k);
+								if (k === "dm") {
+									setGuildId("");
+									setChannelId("");
+								}
+							}} data-testid={`feed-kind-${k || "all"}`}>
+								{label}
+							</button>
+						))}
+					</div>
+					<select
+						value={guildId}
+						onChange={(e) => {
+							setGuildId(e.target.value);
+							setChannelId("");
+						}}
+						aria-label="Server"
+						data-testid="feed-guild"
+						disabled={kind === "dm"}
+					>
+						<option value="">Semua server</option>
+						{guilds.map((g) => (
+							<option key={g.id} value={g.id}>
+								{g.name || g.id}
+							</option>
+						))}
+					</select>
+					{guildId && (
+						<select value={channelId} onChange={(e) => setChannelId(e.target.value)} aria-label="Channel" data-testid="feed-channel">
+							<option value="">Semua channel</option>
+							{channels.map((c) => (
+								<option key={c.id} value={c.id}>
+									{TYPE_ICON[c.type] || "#"} {c.name}
 								</option>
 							))}
 						</select>
-						{guildId && (
-							<select value={channelId} onChange={(e) => setChannelId(e.target.value)} aria-label="Channel" data-testid="feed-channel">
-								<option value="">Semua channel</option>
-								{channels.map((c) => (
-									<option key={c.id} value={c.id}>
-										{TYPE_ICON[c.type] || "#"} {c.name}
-									</option>
-								))}
-							</select>
-						)}
-						<button className="btn" type="button" onClick={() => setShowPicker((v) => !v)} data-testid="btn-watch">
-							Pilih yang dipantau ({status?.counts.watched ?? 0})
-						</button>
-					</div>
+					)}
 				</div>
-				<p className="muted small" data-testid="live-scope">
+				<p className="hint" data-testid="live-scope">
 					{storeAll
-						? "Semua pesan masuk di akun ini muncul di sini secara langsung: DM, grup DM, semua channel server, thread dan post forum."
-						: "Hanya DM dan channel yang dipantau yang disimpan (MONITOR_STORE_ALL=false)."}
+						? `${status?.counts.watched ?? 0} percakapan dipantau.`
+						: "Solo menyimpan DM dan channel yang dipantau."}
 					{big?.enabled && big.bigServers > 0 ? ` Server besar: ${big.subscribed} dari ${big.targets} sudah terbuka.` : ""}
 					{big && !big.enabled ? " Server besar: hanya yang punya channel dipantau (Pengaturan)." : ""}
 				</p>
 				{status && status.connection.state !== "connected" && (
 					<p className="notice warn small">
-						Pantauan tidak tersambung ({connectionLabel(status.connection)}): pesan baru belum masuk; disusul otomatis begitu tersambung lagi.
+						{connectionLabel(status.connection)}. Pesan baru akan disusul setelah Discord tersambung. <a href="#/akun">Periksa akun Discord</a>
 					</p>
 				)}
 				{storage && storage.state !== "ok" && (
@@ -410,8 +428,19 @@ export function LivePage({ status }: { status: Status | null }) {
 					/>
 				)}
 			</section>
-			<section className="card">
-				{items.length === 0 && !loading && <p className="muted">Belum ada pesan. Pesan baru muncul di sini secara langsung.</p>}
+			<section className="card" aria-busy={loading}>
+				<SectionHeading icon="chat" title="Pesan terbaru" />
+				{feedError && <p className="notice bad" role="alert">{feedError} <button className="text-button" type="button" onClick={() => void load()}>Coba lagi</button></p>}
+				{items.length === 0 && (loading ? <p className="muted" role="status">Memuat pesan…</p> : !feedError && (
+					<EmptyState icon="chat" title="Belum ada pesan di tampilan ini"
+						action={(kind || guildId || channelId) && <button className="btn" type="button" onClick={() => {
+							setKind("");
+							setGuildId("");
+							setChannelId("");
+						}}>Tampilkan semua pesan</button>}>
+						{kind || guildId || channelId ? "Coba tampilkan semua sumber pesan." : "Pesan masuk akan muncul saat pantauan Discord berjalan."}
+					</EmptyState>
+				))}
 				<ul className="feed" data-testid="feed">
 					{items.map((item) => (
 						<li
@@ -422,35 +451,38 @@ export function LivePage({ status }: { status: Status | null }) {
 							data-channel={item.channelId}
 							data-watched={item.watched ? "1" : "0"}
 						>
-							<div className="feed-meta">
-								<span className="feed-where">{where(item)}</span>
-								<span className="muted small">{fmtTime(item.createdAt)}</span>
-								{item.watched && <span className="tag ok">dipantau</span>}
-								{item.source === "backfill" && <span className="tag">tersusul</span>}
-								{item.messageRequest && !item.spam && <span className="tag">permintaan pesan</span>}
-								{item.spam && <span className="tag bad">spam</span>}
-								{item.notStored && <span className="tag bad">tidak disimpan</span>}
-								{item.deleted && <span className="tag bad">dihapus</span>}
-								{item.editedAt && <span className="tag" data-testid="tag-edited">diedit</span>}
-							</div>
-							<div className="feed-author">
-								{item.authorName}
-								{item.authorBot && <span className="tag">BOT</span>}
-							</div>
-							{item.content && <div className="feed-content">{item.content}</div>}
-							{(item.attachments.length > 0 || item.embeds > 0 || item.forwarded) && (
-								<div className="muted small">
-									{item.attachments.length > 0 && `📎 ${item.attachments.map((a) => a.name).join(", ")} `}
-									{item.embeds > 0 && `· ${item.embeds} embed `}
-									{item.forwarded && "· diteruskan"}
+							<span className="feed-avatar" aria-hidden="true">{(item.authorName || "?").trim().slice(0, 1).toUpperCase() || "?"}</span>
+							<div className="feed-entry">
+								<div className="feed-meta">
+									<span className="feed-where">{where(item)}</span>
+									<span className="muted small">{fmtTime(item.createdAt)}</span>
+									{item.watched && <span className="tag ok">dipantau</span>}
+									{item.source === "backfill" && <span className="tag">tersusul</span>}
+									{item.messageRequest && !item.spam && <span className="tag">permintaan pesan</span>}
+									{item.spam && <span className="tag bad">spam</span>}
+									{item.notStored && <span className="tag bad">tidak disimpan</span>}
+									{item.deleted && <span className="tag bad">dihapus</span>}
+									{item.editedAt && <span className="tag" data-testid="tag-edited">diedit</span>}
 								</div>
-							)}
+								<div className="feed-author">
+									{item.authorName}
+									{item.authorBot && <span className="tag">BOT</span>}
+								</div>
+								{item.content && <div className="feed-content">{item.content}</div>}
+								{(item.attachments.length > 0 || item.embeds > 0 || item.forwarded) && (
+									<div className="feed-attachments muted small">
+										{item.attachments.length > 0 && <span><Icon name="paperclip" /> {item.attachments.map((a) => a.name).join(", ")}</span>}
+										{item.embeds > 0 && <span>{item.embeds} sematan</span>}
+										{item.forwarded && <span>Diteruskan</span>}
+									</div>
+								)}
+							</div>
 						</li>
 					))}
 				</ul>
 				{more && items.length > 0 && (
-					<button className="btn ghost" type="button" disabled={loading} onClick={() => load(items[items.length - 1]?.id)}>
-						Lebih lama
+					<button className="btn ghost load-more" type="button" disabled={loading} onClick={() => load(items[items.length - 1]?.id)}>
+						{loading ? "Memuat…" : "Tampilkan pesan lebih lama"}
 					</button>
 				)}
 			</section>

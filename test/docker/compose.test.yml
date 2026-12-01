@@ -3,8 +3,7 @@
 # loopback ports, so production (project discord-solo) is never touched:
 #   docker compose -p discord-solo-e2e --project-directory . --env-file test/docker/e2e.env \
 #     -f docker-compose.yml -f test/docker/compose.test.yml up -d --no-build
-# Every value that could reach the real world is overridden here: no real AI key, no AI tunnel socket, Discord = the
-# fake (SOLO_TEST_MODE=1 is required for that by src/config.js).
+# Test accounts use a simulated CLI and Discord origin.
 services:
   db:
     container_name: discord-solo-e2e-db
@@ -33,6 +32,7 @@ services:
     image: ${SOLO_TEST_IMAGE:?set SOLO_TEST_IMAGE (e.g. discord-solo:fix-test)}
     pull_policy: never
     container_name: discord-solo-e2e-app
+    command: ["sh", "-c", "node /ai-test/claude.mjs --install /data/claude-fixture http://fakes:18721 && exec node src/main.js"]
     depends_on:
       fakes:
         condition: service_started
@@ -46,9 +46,7 @@ services:
       DISCORD_CDN_HOSTS: fakes:18720
       DISCORD_CDN_ALLOW_HTTP: "true"
       DISCORD_ALLOW_PRIVATE_HOSTS: "true"
-      AI_BASE_URL: http://fakes:18721
-      AI_API_KEY: stub-key-not-secret
-      AI_SOCKET_PATH: ""
+      CLAUDE_CLI_PATH: /data/claude-fixture
       READER_MIN_INTERVAL_MS: "60"
       READER_JITTER_MS: "20"
       READER_PAUSE_EVERY: "0"
@@ -59,4 +57,4 @@ services:
       DISCORD_LOGIN_TIMEOUT_MS: "180000"
       LOG_LEVEL: info
     volumes:
-      - ./runtime/e2e-empty-ai:/run/solo-ai
+      - ./test/ai-stub:/ai-test:ro

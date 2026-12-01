@@ -66,15 +66,16 @@ export const STATE_TONE: Record<string, "ok" | "warn" | "bad" | "idle"> = {
 };
 
 /** A duration in plain Indonesian ("12 menit", "3 jam", "2 hari 4 jam"). */
-export function duration(ms: number | null | undefined): string {
+export function duration(ms: number | null | undefined, { roundDown = false } = {}): string {
 	const n = Number(ms);
-	if (!Number.isFinite(n) || n <= 0) return "kurang dari 1 menit";
-	const minutes = Math.ceil(n / 60_000);
+	if (!Number.isFinite(n) || n <= 0 || (roundDown && n < 60_000)) return "kurang dari 1 menit";
+	const minutes = (roundDown ? Math.floor : Math.ceil)(n / 60_000);
 	if (minutes < 60) return `${minutes} menit`;
-	const hours = Math.round(n / 3_600_000);
+	const roundHours = roundDown ? Math.floor : Math.round;
+	const hours = roundHours(n / 3_600_000);
 	if (hours < 48) return `${Math.max(1, hours)} jam`;
 	const days = Math.floor(n / 86_400_000);
-	const rest = Math.round((n - days * 86_400_000) / 3_600_000);
+	const rest = roundHours((n - days * 86_400_000) / 3_600_000);
 	return rest ? `${days} hari ${rest} jam` : `${days} hari`;
 }
 

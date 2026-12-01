@@ -46,7 +46,7 @@ export async function coolDown(max = 85) {
   }
 }
 
-export function appEnv({ port, dbUrl, dataDir, fakeOrigin, aiUrl, aiKey, extra = {} }) {
+export function appEnv({ port, dbUrl, dataDir, fakeOrigin, extra = {} }) {
   const fake = new URL(fakeOrigin);
   return {
     PATH: process.env.PATH,
@@ -59,7 +59,6 @@ export function appEnv({ port, dbUrl, dataDir, fakeOrigin, aiUrl, aiKey, extra =
     DATA_DIR: dataDir,
     WEB_DIR: path.join(ROOT, "web/dist"),
     SOLO_TEST_MODE: "1",
-    SOLO_SECRET_KEY: "1".repeat(64),
     LOG_LEVEL: "info",
     DISCORD_ORIGIN: fakeOrigin,
     DISCORD_GATEWAY_HOSTS: fake.host,
@@ -67,8 +66,6 @@ export function appEnv({ port, dbUrl, dataDir, fakeOrigin, aiUrl, aiKey, extra =
     DISCORD_CDN_ALLOW_HTTP: "true",
     BROWSER_HEADLESS: "true",
     BROWSER_CHANNEL: "chromium",
-    AI_BASE_URL: aiUrl,
-    AI_API_KEY: aiKey,
     READER_MIN_INTERVAL_MS: "15",
     READER_JITTER_MS: "10",
     READER_PAUSE_EVERY: "0",

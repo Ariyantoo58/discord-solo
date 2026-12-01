@@ -4,11 +4,14 @@
 // watched channel, an unknown thread, an edit Solo never had), "Export semua" with the DM list = the Direct Messages
 // panel, and AI on DMs + custom AI filters.
 // Usage: node test/e2e/full.e2e.mjs        (writes screenshots to the deploy folder's screens/)
+
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "patchright";
 import yauzl from "yauzl";
+import { selectClaudeFixture } from "../ai-stub/client.mjs";
 import { startAiStub } from "../ai-stub/server.mjs";
 import { startFakeDiscord } from "../fake-discord/index.mjs";
 import {
@@ -65,6 +68,8 @@ async function main() {
   await coolDown();
   fake = await startFakeDiscord({ port: 18620, seed: 1 });
   ai = await startAiStub({ port: 18621 });
+  const claudeFixture = path.join(RUN, "claude-fixture");
+  execFileSync(process.execPath, [path.join(ROOT, "test/ai-stub/claude.mjs"), "--install", claudeFixture, ai.url]);
   const summary = await control(fake.origin, "world-summary");
   const ids = summary.ids;
   const dbUrl = await freshDatabase("discord_solo_e2e");
@@ -74,9 +79,8 @@ async function main() {
     dbUrl,
     dataDir: path.join(RUN, "data"),
     fakeOrigin: fake.origin,
-    aiUrl: ai.url,
-    aiKey: ai.key,
     extra: {
+      CLAUDE_CLI_PATH: claudeFixture,
       BIG_SERVER_FIRST_DELAY_MIN_MS: "500",
       BIG_SERVER_FIRST_DELAY_MAX_MS: "1000",
       BIG_SERVER_PAUSE_MIN_MS: "1500",
@@ -118,6 +122,8 @@ async function main() {
     if (!c?.httpOnly || c.sameSite !== "Strict") throw new Error("session cookie flags");
     await shot(page, "02-account-empty");
   });
+
+  await selectClaudeFixture(page, app.base);
 
   // ---------- connect Discord through the live screencast ----------
   await check.step("Discord login through the screencast (email, password, captcha)", async () => {
@@ -357,6 +363,7 @@ async function main() {
 
   await check.step("R3: a custom AI filter (made in the UI, assigned to #general) catches a matching message; shown with its name; marked handled", async () => {
     await page.goto(`${app.base}/#/filter`);
+    await page.getByTestId("btn-new-filter").click();
     await page.fill('[data-testid="filter-form-new"] [data-testid="filter-name"]', "Minta harga");
     await page.fill('[data-testid="filter-form-new"] [data-testid="filter-instruction"]', "pesan yang minta harga atau penawaran");
     await page.click('[data-testid="filter-form-new"] [data-testid="filter-save"]');
@@ -419,7 +426,10 @@ async function main() {
     await page.waitForSelector('[data-testid="export-all-confirm"]');
     const calls = await page.textContent('[data-testid="estimate-calls"]');
     const time = await page.textContent('[data-testid="estimate-duration"]');
-    if (!/permintaan baca ke Discord/.test(calls) || !/per jam/.test(time)) throw new Error(`estimate text: ${calls} | ${time}`);
+    const uncertainty = await page.textContent('[data-testid="estimate-unknown"]');
+    if (!/permintaan baca ke Discord/.test(calls) || !/Perkiraan minimum/.test(time) || !/per jam/.test(time) || !/thread dan post forum/.test(uncertainty)) {
+      throw new Error(`estimate text: ${calls} | ${time} | ${uncertainty}`);
+    }
     await shot(page, "09-export-all-confirm");
     await page.click('[data-testid="export-all-go"]');
     await page.waitForSelector('[data-testid="export-job"][data-status="running"], [data-testid="export-job"][data-status="queued"]');
@@ -467,8 +477,10 @@ async function main() {
     return `${inZip.length} DMs = the panel`;
   });
 
-  await check.step("export: every exported channel's message count matches Discord (fake) exactly", async () => {
+  await check.step("export: channel counts match Fake Discord up to the text-channel limit", async () => {
     const now = await control(fake.origin, "world-summary");
+    const limit = manifest.options.serverChannelLimit;
+    if (limit !== 1000) throw new Error(`unexpected server channel limit ${limit}`);
     const byId = new Map();
     for (const d of manifest.dms) byId.set(d.id, d);
     for (const g of manifest.guilds) for (const c of g.channels) {
@@ -490,15 +502,15 @@ async function main() {
       }
       checked += 1;
       // Messages created live during this run are in the archive too (they were sent before the export).
-      if (m.count < c.messageCount) problems.push(`${c.name || c.id}: ${m.count} < ${c.messageCount}`);
+      const expected = c.kind === "guild" && [0, 5].includes(c.type) ? Math.min(c.messageCount, limit) : c.messageCount;
+      if (m.count < expected) problems.push(`${c.name || c.id}: ${m.count} < ${expected}`);
     }
     if (problems.length) throw new Error(problems.slice(0, 8).join("; "));
     const longLines = fs.readFileSync(path.join(outDir, `json/messages/${ids.chLong}.jsonl`), "utf8").trim().split("\n");
     const unique = new Set(longLines.map((l) => JSON.parse(l).id));
-    if (longLines.length !== 3000 || unique.size !== 3000) throw new Error(`long channel ${longLines.length} lines / ${unique.size} unique`);
-    const noAccess = byId.get(ids.chNoAccess);
-    if (noAccess && noAccess.status !== "no_access") throw new Error(`no-access channel status ${noAccess.status}`);
-    return `${checked} channels checked, #long-history 3000/3000, ${manifest.counts.messages} messages, ${manifest.counts.media} media`;
+    if (longLines.length !== limit || unique.size !== limit) throw new Error(`long channel ${longLines.length} lines / ${unique.size} unique`);
+    if (byId.has(ids.chNoAccess)) throw new Error("no-access channel appeared in the archive");
+    return `${checked} channels checked, #long-history capped at ${limit}, ${manifest.counts.messages} messages, ${manifest.counts.media} media`;
   });
 
   await check.step("export: SSRF probes were never fetched; media stays inside the archive", async () => {
@@ -513,7 +525,12 @@ async function main() {
       }
     };
     walk(path.join(outDir, "media"));
-    if (!mediaFiles.every((f) => /\/media\/[0-9a-f]{2}\/[0-9a-f]{64}\.[a-z0-9]{1,8}$/.test(f))) throw new Error("a media file name outside the scheme");
+    const mediaPathPattern = /^media\/[0-9a-f]{2}\/[0-9a-f]{64}\.[a-z0-9]{1,8}$/;
+    const invalidMediaFile = mediaFiles.find((file) => {
+      const archivePath = path.relative(outDir, file).split(path.sep).join("/");
+      return !mediaPathPattern.test(archivePath);
+    });
+    if (invalidMediaFile) throw new Error(`a media file name outside the scheme: ${invalidMediaFile}`);
     return `${mediaFiles.length} media files, redirect probe fetched ${redirectHits.length}x (redirect itself refused)`;
   });
 
@@ -575,9 +592,9 @@ async function main() {
     await unzip(file2, dir2);
     const lines = fs.readFileSync(path.join(dir2, `json/messages/${ids.chLong}.jsonl`), "utf8").trim().split("\n");
     const unique = new Set(lines.map((l) => JSON.parse(l).id));
-    if (lines.length !== 3000 || unique.size !== 3000) throw new Error(`after resume: ${lines.length} lines / ${unique.size} unique`);
+    if (lines.length !== 1000 || unique.size !== 1000) throw new Error(`after resume: ${lines.length} lines / ${unique.size} unique`);
     await page2.close();
-    return `job ${done.id.slice(0, 8)} resumed and finished, #long-history 3000/3000`;
+    return `job ${done.id.slice(0, 8)} resumed and finished, #long-history capped at 1000`;
   });
 
   await check.step("phone width 390 px: no horizontal overflow on any page (the new Live filters, Export semua, Filter AI)", async () => {

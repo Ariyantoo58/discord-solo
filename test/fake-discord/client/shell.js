@@ -118,6 +118,8 @@
     users: new Map(),
     route: { guildId: null, channelId: null, messageId: null },
     loadToken: 0,
+    olderLoading: false,
+    historyStart: false,
   };
 
   const parseRoute = (pathname) => {
@@ -343,9 +345,41 @@
     log.replaceChildren(el("li", { className: "notice" }, text));
   }
 
+  const CHAT_LIMIT = 50;
+  function markHistoryStart(log) {
+    state.historyStart = true;
+    const intro = el("li");
+    intro.append(el("div", {}, "This is the beginning of your direct message history."));
+    log.prepend(intro);
+  }
+
+  async function loadOlderMessages() {
+    const scroller = $("message-scroller");
+    const log = $("messages");
+    const { channelId } = state.route;
+    const first = log.querySelector("li.message");
+    if (!channelId || !first || scroller.scrollTop > 8 || state.olderLoading || state.historyStart) return;
+    const loadToken = state.loadToken;
+    const before = first.id.slice(`chat-messages-${channelId}-`.length);
+    state.olderLoading = true;
+    try {
+      const res = await api(`/channels/${channelId}/messages?before=${before}&limit=${CHAT_LIMIT}`);
+      if (loadToken !== state.loadToken || res.status !== 200 || !Array.isArray(res.body)) return;
+      const height = scroller.scrollHeight;
+      log.prepend(...res.body.slice().reverse().map(messageNode));
+      if (res.body.length < CHAT_LIMIT) markHistoryStart(log);
+      scroller.scrollTop += scroller.scrollHeight - height;
+    } finally {
+      if (loadToken === state.loadToken) state.olderLoading = false;
+    }
+  }
+  $("message-scroller").addEventListener("scroll", () => loadOlderMessages().catch(() => {}));
+
   async function loadChannel() {
     const { channelId, messageId, guildId } = state.route;
     const loadToken = ++state.loadToken;
+    state.olderLoading = false;
+    state.historyStart = false;
     const log = $("messages");
     const title = $("channel-title");
     const scroller = $("message-scroller");
@@ -402,7 +436,7 @@
       if (!log.children.length) showNotice("No posts yet.");
       return;
     }
-    const query = messageId ? `around=${messageId}&limit=50` : "limit=50";
+    const query = messageId ? `around=${messageId}&limit=${CHAT_LIMIT}` : `limit=${CHAT_LIMIT}`;
     const res = await api(`/channels/${channelId}/messages?${query}`);
     if (loadToken !== state.loadToken) return;
     if (res.status !== 200 || !Array.isArray(res.body)) {
@@ -413,6 +447,7 @@
     }
     log.replaceChildren(...res.body.slice().reverse().map(messageNode));
     if (!res.body.length) showNotice("No messages yet. Say hi!");
+    if (!messageId && res.body.length < CHAT_LIMIT) markHistoryStart(log);
     scroller.scrollTop = scroller.scrollHeight;
   }
 
@@ -643,6 +678,14 @@
         setStatus(`READY as ${displayName(d.user)}`);
         mark("gateway", "ready");
         route({ subscribe: true });
+        break;
+      case "READY_SUPPLEMENTAL":
+        for (const channel of d.lazy_private_channels || []) {
+          if (state.privateChannels.some((entry) => entry.id === channel.id)) continue;
+          state.privateChannels.push(channel);
+          state.channels.set(channel.id, channel);
+        }
+        renderSidebar();
         break;
       case "RESUMED":
         gateway.ready = true;

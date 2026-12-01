@@ -43,6 +43,7 @@ export const CH = Object.freeze({
   NEWS_THREAD: 10,
   PUBLIC_THREAD: 11,
   PRIVATE_THREAD: 12,
+  STAGE: 13,
   FORUM: 15,
 });
 

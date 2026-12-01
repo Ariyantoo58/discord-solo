@@ -1,7 +1,7 @@
 // The test "outside world" for the Docker E2E (test only), run in its own container next to the app container:
 //   :18719  the fake Discord itself (its /_fake/control API is reached from the host through a mapped port)
 //   :18720  an outage proxy in front of it = the app's DISCORD_ORIGIN (http://fakes:18720)
-//   :18721  the AI stub (the app's AI_BASE_URL: never the real office gateway)
+//   :18721  the AI stub used by the simulated Claude CLI
 //   :18722  control for the proxy + the AI stub: POST /proxy/down {mode} | /proxy/up | GET /proxy/state |
 //           POST /ai/mode {mode} | GET /ai/state
 // Env: FAKE_CAPTCHA=on|off (default off), FAKE_LOGIN_LANDING=/quest-home (default none), FAKE_HEARTBEAT_MS.

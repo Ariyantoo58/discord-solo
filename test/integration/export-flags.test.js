@@ -8,9 +8,11 @@ import { q } from "../../src/db/pool.js";
 import { createGatewayDecoder } from "../../src/engine/gateway-decoder.js";
 import { DiscordReader } from "../../src/engine/reader.js";
 import { ExportRunner } from "../../src/export/runner.js";
+import { SERVER_CHANNEL_MESSAGE_LIMIT, SERVER_MESSAGE_TYPES } from "../../src/export/scope.js";
 import { Ingest } from "../../src/monitor/ingest.js";
 import { saveAccountIdentity } from "../../src/store/discord-store.js";
 import { startFakeDiscord } from "../fake-discord/index.mjs";
+import { historyDouble } from "./browser-history-double.js";
 import { recreateTestDb } from "./test-db.js";
 
 let fake;
@@ -97,7 +99,12 @@ beforeAll(async () => {
     origin: fake.origin,
     pacing: { minIntervalMs: 0, jitterMs: 0, pauseEvery: 0, pauseMinMs: 0, pauseMaxMs: 0, timeoutMs: 20_000, maxRetries: 5, maxConsecutive403: 5 },
   });
-  runner = new ExportRunner({ session: { reader, state: "connected" }, hub: { broadcast() {} } });
+  const history = historyDouble((path, query, signal) => {
+    const apiPath = `/api/v9${path}`;
+    const url = `${fake.origin}${apiPath}?${new URLSearchParams(query)}`;
+    return reader.browserHistoryRequest(apiPath, () => nodePage.evaluate(null, { url, headers: { authorization: token } }), { signal });
+  });
+  runner = new ExportRunner({ session: { reader, state: "connected" }, history, hub: { broadcast() {} } });
 });
 
 afterAll(async () => {
@@ -108,11 +115,11 @@ afterAll(async () => {
 const fullOptions = { scope: "all", servers: "all", includeDms: true, includeMedia: false, confirm: true };
 
 describe("B6: safe defaults", () => {
-  it("REGRESSION: an export with no options reads only DMs (last 30 days): no server channel is touched", async () => {
+  it("reads up to the newest 50 per DM by default and skips server channels", async () => {
     const since = Date.now();
     const job = await runner.create({});
     const done = await waitJob(job.id, ["done", "failed"], 240_000); // (on 2b3d52f this is a full export of everything)
-    expect(job.options).toMatchObject({ scope: "recent", days: 30, servers: "none" });
+    expect(job.options).toMatchObject({ scope: "latest", servers: "none" });
     expect(done.status).toBe("done");
     const { rows } = await q(
       "SELECT c.kind, count(*)::int AS n FROM export_cursor ec JOIN channel c ON c.id = ec.channel_id WHERE ec.job_id = $1 GROUP BY c.kind",
@@ -122,6 +129,14 @@ describe("B6: safe defaults", () => {
     const guildChannelIds = new Set(summary.channels.filter((c) => c.guildId).map((c) => c.id));
     const touched = discordReads(since).filter((r) => guildChannelIds.has(r.path.split("/")[2]));
     expect(touched).toEqual([]);
+    const dmReads = discordReads(since).filter((read) => read.status === 200);
+    expect(dmReads.every(({ query }) => query.after === undefined && query.around === undefined)).toBe(true);
+    const initialReads = dmReads.filter(({ query }) => !query.before);
+    expect(new Set(initialReads.map(({ path }) => path)).size).toBe(initialReads.length);
+    const { rows: captured } = await q("SELECT channel_id::text AS id, fetched FROM export_cursor WHERE job_id = $1", [job.id]);
+    for (const { id, fetched } of captured) {
+      expect(fetched).toBe(fake.world.listMessages(fake.world.channels.get(id), { limit: 50 }).length);
+    }
   });
 
   it("full history of every server is refused without confirm; with it, the estimate is attached", async () => {
@@ -173,7 +188,8 @@ describe("B6: Discord flags the account mid-export", () => {
       if (c.type === 4) continue;
       const n = stored.get(c.id) || 0;
       // 0.3.0: the export scope = every accessible server channel + the DMs of the Direct Messages panel
-      if (c.exported && n !== c.messageCount) problems.push(`${c.name || c.id}: ${n} != ${c.messageCount}`);
+      const expected = c.kind === "guild" && SERVER_MESSAGE_TYPES.includes(c.type) ? Math.min(c.messageCount, SERVER_CHANNEL_MESSAGE_LIMIT) : c.messageCount;
+      if (c.exported && n !== expected) problems.push(`${c.name || c.id}: ${n} != ${expected}`);
       if (!c.exported && n > 0) problems.push(`${c.name || c.id}: not in the export scope but ${n} stored`);
     }
     expect(problems).toEqual([]);

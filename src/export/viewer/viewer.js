@@ -385,6 +385,8 @@
       first: toDate(x.first),
       last: toDate(x.last),
       status: normStatus(x.status),
+      historyStop: x.historyStop,
+      threadDiscovery: obj(x.threadDiscovery),
       topic: str(x.topic),
       nsfw: x.nsfw === true,
       archived: x.archived === true,
@@ -2300,6 +2302,14 @@
     const intro = 'Diekspor' + (gen ? ' ' + fmt(gen, 'full') : '') + (str(app.name) ? ' dengan ' + str(app.name) + (str(app.version) ? ' ' + str(app.version) : '') : '') + '.';
     home.appendChild(el('p', '', intro));
     const counts = obj(MAN.counts) || {};
+    if (MAN.partial === true) {
+      const skipped = [
+        nat(counts.partialChannels) && num(counts.partialChannels) + ' riwayat parsial',
+        nat(counts.failedThreadLists) && num(counts.failedThreadLists) + ' daftar thread gagal',
+        nat(counts.mediaSkipped) && num(counts.mediaSkipped) + ' file media dilewati',
+      ].filter(Boolean);
+      home.appendChild(el('p', 'banner', 'Arsip parsial' + (skipped.length ? ' · ' + skipped.join(' · ') : '')));
+    }
     const totalMsgs = Array.from(CH.values()).reduce((s, c) => s + c.count, 0);
     const threadCount = Array.from(CH.values()).filter((c) => c.kind === 'thread').length;
     const stats = [
@@ -2405,6 +2415,14 @@
     meta.appendChild(el('span', 'ch-count', num(info.count) + ' pesan'));
     if (info.first && info.last) meta.appendChild(el('span', 'ch-range', fmt(info.first, 'date') + ' – ' + fmt(info.last, 'date')));
     head.appendChild(meta);
+    if (info.historyStop === 'limit') {
+      const limit = nat(obj(MAN.options)?.serverChannelLimit);
+      head.appendChild(el('p', 'banner', 'Arsip channel ini memuat maksimal ' + (limit ? num(limit) + ' ' : '') + 'pesan terbaru dalam rentang.'));
+    }
+    if (info.historyStop === 'stalled') head.appendChild(el('p', 'banner', 'Riwayat channel ini tersimpan sebagian karena Discord berhenti mengirim halaman berikutnya.'));
+    if (info.threadDiscovery && [info.threadDiscovery.active, info.threadDiscovery.archived].some((entry) => obj(entry)?.status === 'error')) {
+      head.appendChild(el('p', 'banner', 'Sebagian daftar thread di channel ini gagal dimuat.'));
+    }
     if (page) head.appendChild(pager(info, page, 'top'));
     return head;
   }

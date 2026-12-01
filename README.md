@@ -7,9 +7,11 @@ channels and DMs (THE lead filter, plus the owner's own AI filters). Architectur
 `/home/diaz/Documents/diary/deploys/discord-solo-2026-11/ARCH.md` (0.3.0: section 13). Deploy notes:
 `DEPLOY-0.3.0.md` in the same folder. Engine provenance: `UPSTREAM.md`. Archive format: `src/export/FORMAT.md`.
 
+For local setup with a visible Chrome window, follow the [agent setup guide](AGENTS.md).
+
 ## Run (Docker, this machine)
 ```
-cp .env.example .env && chmod 600 .env        # fill SOLO_DB_PASSWORD, SOLO_SECRET_KEY (openssl rand -hex 32), AI_*
+cp .env.example .env && chmod 600 .env        # fill SOLO_DB_PASSWORD
 docker compose up -d db
 docker compose build app
 docker compose run --rm -it app node scripts/set-owner.js      # the ONE owner login
@@ -58,29 +60,43 @@ when no Chrome of ours runs. "Stop" in the UI is remembered across restarts.
 ## AI limits (shared office AI): leads + custom AI filters
 Leads are judged only for channels / DMs ticked "leads" in the watch picker (off by default), custom AI filters only on
 the channels / DMs they are assigned to, both only for posts made after the tick, and together at most
-`LEADS_AI_MAX_PER_HOUR` (default 30) / `LEADS_AI_MAX_PER_DAY` (default 200) AI calls; after a gateway error every call
-pauses (1 min doubling to 30 min); a gateway outage never turns leads into "Gagal" (only a post that keeps failing while
-other posts pass is given up after 5 gateway errors). Set both caps to 0 to switch the AI off.
+`LEADS_AI_MAX_PER_HOUR` (default 30) / `LEADS_AI_MAX_PER_DAY` (default 200) AI calls. Transient CLI errors pause calls
+with increasing backoff. Set both caps to 0 to keep new items queued.
 
 ## Export and read limits (account safety)
-"Export semua" exports everything behind one confirm that shows the estimate (reads, files, duration). The custom export
-still defaults to DMs of the last 30 days; full history / all servers / more than 90 days need an explicit confirm.
+"Export semua" exports everything behind one confirm that shows the estimate (reads, files, duration). The dashboard
+defaults to “50 pesan terakhir” for DMs. Solo reads the newest 50 messages per conversation or all available messages in a shorter conversation.
+If Discord Web loads a smaller initial batch, Solo reads the remaining messages through the shared reader.
+The recent history option preselects seven days and can take longer as Solo loads older messages. Unscoped API requests
+use the latest 50 messages. Server exports in that mode use known channels and threads.
+Server exports include text, announcement, forum, and media channels and their threads.
+Full history / all servers / more than 90 days need an explicit confirm.
 Message requests and spam requests are only exported with the opt-in. Discord reads (export + the live monitor's
 catch-up and thread lookups) are capped together at `READER_EXPORT_MAX_PER_HOUR` (default 1000) /
 `READER_EXPORT_MAX_PER_DAY` (default 8000): the export stops `READER_MONITOR_RESERVE_PER_HOUR` / `_PER_DAY` (100 / 800)
 short of them, the monitor takes at most `READER_MONITOR_MAX_PER_HOUR` / `_PER_DAY` (500 / 4000). When a cap is reached
 the export pauses and continues by itself. Any sign that Discord refuses the account (40001 / 40002 / 40003, a captcha
 demand, a Cloudflare block page, 5 refusals in a row) stops every read until the owner checks the account and clicks
-"Sudah saya cek, lanjutkan pembacaan" on Akun. Still open (FIXLIST S13 / B6 follow-up): the export pages oldest-first,
-100 per call (the catch-up pages newest-first, 50, like the client).
+"Sudah saya cek, lanjutkan pembacaan" on Akun. The export uses one Discord Web tab. For DMs it opens the Direct Messages
+view and selects conversations through the sidebar, scrolling the list when needed. If the link is unavailable, it opens
+the DM URL. Within a server, Export clicks channel links or categories that are already rendered in the sidebar.
+If a channel link is missing, Export uses Discord's channel search to select it.
+For threads, including forum and media posts, Export clicks an available link in the current server. If a thread needs a direct
+GET, Export opens the target server first and reuses that view for subsequent threads. The shared reader reads up to 50 messages
+per page and follows the saved cursor in history modes. Export waits a random 2–5 seconds between conversations.
+The shared reader pauses for a random 1–2 minutes after every 20 reads, including reads for live catch-up.
+In history modes, Export reads from newest to oldest and saves checkpoints as messages arrive. Opening conversations in Discord Web
+can update their read state. Text and announcement channels are capped at the newest 1,000 messages in the selected range.
+Individual conversation, thread listing, or media failures leave a downloadable partial ZIP with the available data and a summary
+of missing parts. Use "Lanjutkan" to retry incomplete histories and thread listings. The latest completed ZIP stays downloadable
+while the replacement is being built.
 
-## AI (lead filter) through the office gateway
-```
-cp deploy/discord-solo-ai-tunnel.service ~/.config/systemd/user/ && systemctl --user daemon-reload
-systemctl --user enable --now discord-solo-ai-tunnel          # ssh -L <unix socket>:127.0.0.1:5001 jala
-docker compose exec app node scripts/ai-canary.js             # one synthetic call, nothing stored
-npm run filter:from-jala                                      # copy jala's live lead filter (read-only) into Solo
-```
+## AI with Claude Code
+
+Install Claude Code in the environment that runs Solo and set `CLAUDE_CLI_PATH` if its executable is outside the PATH.
+In **Akun Claude**, sign in with a Claude account. In **Pengaturan → Layanan AI**, select that account for both Leads
+and Filter AI. Messages wait in the queue when the selected account is signed out. Run `node scripts/ai-canary.js
+--custom` with Solo's database and data directory to send one synthetic test message.
 
 ## Run (dev, host)
 ```
@@ -90,7 +106,7 @@ set -a; . ./.env; set +a; export DATABASE_URL=postgres://solo:$SOLO_DB_PASSWORD@
 node scripts/set-owner.js && node src/main.js
 ```
 
-## Tests (never touch a real Discord, never the office AI gateway)
+## Tests against simulated Discord and AI
 On this Dell run each heavy one as `flock /home/diaz/.cache/claude-heavy.lock nice -n 15 <command>` (one at a time).
 The integration and E2E tests use the compose Postgres (127.0.0.1:18611, their own databases); `SOLO_TEST_PG=postgres://
 user:pw@host:port` points them at a throwaway Postgres instead (it needs a database `discord_solo` to connect to).
@@ -99,6 +115,7 @@ npx vitest run                                  # unit + integration (real Postg
 node test/fake-discord/selfcheck.mjs            # the fake Discord itself
 SOLO_TEST_MODE=1 DISCORD_ORIGIN=http://127.0.0.1:18640 DISCORD_GATEWAY_HOSTS=127.0.0.1:18640 \
   node test/e2e/engine-smoke.e2e.mjs            # the engine alone in a real Chrome
+node test/e2e/export-history.e2e.mjs          # browser pagination, restart, and the resulting ZIP
 node test/e2e/viewer-file.e2e.mjs               # the offline archive viewer from file://
 node test/e2e/full.e2e.mjs                      # the whole app in a real browser against the fake Discord
 node test/e2e/blockers-engine.e2e.mjs [--long]  # login landings (Quests, 2FA, captcha, wrong account) + outages

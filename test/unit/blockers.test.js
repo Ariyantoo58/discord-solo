@@ -208,23 +208,23 @@ describe("B2: a stale Chrome profile lock is removed only when it is safe", asyn
   it("REGRESSION: a lock of another hostname (a recreated container) is removed when no Chrome of ours runs", async () => {
     expect(typeof reclaimStaleProfileLock).toBe("function");
     const dir = profile("foreign", "0123456789ab-45");
-    const r = await reclaimStaleProfileLock(dir, { hostname: "discord-solo", allowForeignHost: true, listOwned: none });
+    const r = await reclaimStaleProfileLock(dir, { hostname: "discord-solo", procRoot: root, allowForeignHost: true, listOwned: none });
     expect(r).toMatchObject({ reclaimed: true, owner: { hostname: "0123456789ab", pid: 45 } });
     expect(fs.readdirSync(dir).filter((f) => f.startsWith("Singleton"))).toEqual([]);
   });
 
   it("same hostname + dead pid: removed; foreign host without the container switch: kept", async () => {
     const same = profile("same", "discord-solo-999999");
-    expect((await reclaimStaleProfileLock(same, { hostname: "discord-solo", listOwned: none })).reclaimed).toBe(true);
+    expect((await reclaimStaleProfileLock(same, { hostname: "discord-solo", procRoot: root, listOwned: none })).reclaimed).toBe(true);
     const foreign = profile("foreign2", "otherhost-12");
-    const kept = await reclaimStaleProfileLock(foreign, { hostname: "discord-solo", allowForeignHost: false, listOwned: none });
+    const kept = await reclaimStaleProfileLock(foreign, { hostname: "discord-solo", procRoot: root, allowForeignHost: false, listOwned: none });
     expect(kept).toMatchObject({ reclaimed: false, reason: "foreign_host" });
     expect(linkExists(path.join(foreign, "SingletonLock"))).toBe(true);
   });
 
   it("never touches a profile a Chrome of ours is using, nor a non-symlink, nor an empty profile", async () => {
     const live = profile("live", "discord-solo-77");
-    const inUse = await reclaimStaleProfileLock(live, { hostname: "discord-solo", allowForeignHost: true, listOwned: async () => [{ pid: 77 }] });
+    const inUse = await reclaimStaleProfileLock(live, { hostname: "discord-solo", procRoot: root, allowForeignHost: true, listOwned: async () => [{ pid: 77 }] });
     expect(inUse).toMatchObject({ reclaimed: false, reason: "profile_in_use" });
     expect(linkExists(path.join(live, "SingletonLock"))).toBe(true);
     const odd = profile("odd");
@@ -376,12 +376,16 @@ describe("B6: Discord refusing the ACCOUNT stops every read at once", () => {
 
 describe("B6: the export defaults to a small scope; more is an explicit choice", async () => {
   const runner = await import("../../src/export/runner.js");
-  it("REGRESSION: no options = the DMs of the last 30 days, no servers", () => {
+  it("defaults to the first batch per DM and supports an explicit recent window", () => {
     expect(typeof runner.validateOptions).toBe("function");
     const now = Date.parse("2026-11-24T10:00:00Z");
     const o = runner.validateOptions({}, { now });
-    expect(o).toMatchObject({ scope: "recent", days: 30, servers: "none", guildIds: [], includeDms: true });
-    expect(o.from).toBe(new Date(now - 30 * 86_400_000).toISOString());
+    expect(o).toMatchObject({ scope: "latest", servers: "none", guildIds: [], includeDms: true });
+    expect(o.from).toBeUndefined();
+    expect(runner.validateOptions({ scope: "recent" }, { now })).toMatchObject({
+      days: 7,
+      from: new Date(now - 7 * 86_400_000).toISOString(),
+    });
   });
   it("full history and all servers need confirm: true; a selection needs at least one server", () => {
     expect(() => runner.validateOptions({ scope: "all" })).toThrow(/confirm_required/);
