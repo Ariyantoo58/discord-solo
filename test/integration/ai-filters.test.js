@@ -8,7 +8,7 @@ import { migrate } from "../../src/db/migrate.js";
 import { q } from "../../src/db/pool.js";
 import { startAiStub } from "../ai-stub/server.mjs";
 import { startFakeDiscord } from "../fake-discord/index.mjs";
-import { asGateway, loginFake, sleep, startHarness } from "./harness.js";
+import { asGateway, loginFake, sleep, startHarness, waitUntil } from "./harness.js";
 import { recreateTestDb } from "./test-db.js";
 
 let fake;
@@ -67,9 +67,10 @@ describe("R3: leads on DMs", () => {
     const structure = (await h.http("/structure")).json;
     expect(structure.dms.some((d) => d.id === ids.dmB)).toBe(true); // the picker lists DMs
     const record = await post(ids.dmB, "Hiring: need a Unity developer for my mobile game, paid $900", "userB");
-    await settle();
-    const leads = (await h.http("/leads?view=approved")).json.items;
-    const lead = leads.find((l) => l.message_id === record.id);
+    const lead = await waitUntil(async () => {
+      const { items } = (await h.http("/leads?view=approved")).json;
+      return items.find((item) => item.message_id === record.id);
+    }, { label: "approved lead for the watched DM message" });
     expect(lead).toMatchObject({ verdict: "approved", url: `https://discord.com/channels/@me/${ids.dmB}/${record.id}`, server_name: "Direct Message" });
     // the per-tick default stays off: an unticked DM is never sent to the AI
     const calls = ai.calls.length;

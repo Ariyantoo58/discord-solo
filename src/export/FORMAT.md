@@ -60,7 +60,9 @@ Optional: `"roles": { "<roleId>": { "n": "role name" } }` (for `<@&id>` mentions
 activity first.
 
 For history exports, `options.from` and `options.to` record the effective inclusive bounds. A null bound is open.
-The `latest` scope lists the captured messages, with `options.messageLimit` set to 50. The same `options` are stored in
+New archives omit channels without access and their threads. Categories are included when they contain an exported channel.
+The `latest` scope captures the newest 50 messages per conversation, or all available messages in a shorter conversation.
+The archive records `options.messageLimit` as 50. The same `options` are stored in
 `json/export.json`. Server channels in `json/channels.json` can have `threadDiscovery.active` and
 `threadDiscovery.archived` entries containing a `status` and an `error` independent of message history.
 `options.serverChannelLimit` records the limit for ordinary server channels. An optional `historyStop` value of `limit`

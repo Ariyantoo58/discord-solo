@@ -60,3 +60,56 @@ Fixture yang sama memuat 51 thread, tiga lampiran, dan jeda baca simulasi yang s
 | File media dalam ZIP | 3 | 2 |
 
 Penghematan berasal dari melewati riwayat thread dengan metadata yang terverifikasi dan memilih media dari pesan dalam rentang. Pencarian tetap membaca seluruh halaman karena jaminan urutan lintas halaman Discord asli belum terverifikasi.
+
+## Tindak lanjut audit 50 pesan terakhir pada 1 Desember 2026
+
+Export akun asli menghasilkan 3.224 pesan. Dashboard memperkirakan 138 unduhan, sementara 1.387 file masih mengantre saat tahap media baru berjalan. Penghitung di dashboard sempat tertinggal 131 file. Dua lampiran gagal karena gangguan jaringan dan ZIP parsial tersebut belum bisa dilanjutkan khusus untuk unduhan media. [Hasil audit dan reproduksi](QA-EXPORT-ANOMALI.md#audit-mode-50-pesan-terakhir-pada-1-desember-2026)
+
+### 1. Hitung estimasi media dari cakupan pesan yang sama dengan ZIP
+
+- Gunakan pemilihan percakapan, rentang tanggal, dan batas pesan yang sama untuk estimasi dan arsip. Pada mode 50 pesan, periksa maksimal 50 pesan terbaru yang sudah tersimpan per percakapan. Gunakan `collectMessageMedia()` dan `mediaUrlKey()` agar lampiran, media terusan, dan aset yang dirujuk bersama terhitung sekali per URL yang sudah dinormalisasi. Kerjakan pembacaan lokal secara bertahap untuk arsip besar. [Pemilihan media](src/export/scope.js#L90)
+- Tampilkan jumlah media yang diketahui, jumlah yang sudah tersedia di cache, dan perkiraan unduhan yang masih diperlukan. Gunakan ukuran yang diketahui untuk memperkirakan volume. Media dari riwayat yang belum dibaca tetap tampil sebagai perkiraan. Jika opsi media dimatikan, jumlah unduhan bernilai nol. Hitung estimasi dari database lokal. [Estimasi saat ini](src/export/harvest.js#L259)
+- Catat waktu mulai dan selesai tahap pesan, media, dan penyusunan ZIP agar durasi tiap tahap bisa diukur. Tampilkan durasi unduhan atau penyusunan ZIP bila cukup data dari pengukuran lokal. Jika datanya belum memadai, beri label bahwa angka durasi yang ditampilkan hanya mencakup tahap baca Discord. Pertahankan kompatibilitas respons API untuk dashboard dan job lama.
+
+**Kriteria lulus**
+
+- Satu pesan dengan delapan lampiran yang sudah diketahui menghasilkan delapan referensi. Jika semua tersedia di cache, jumlah yang masih perlu diunduh bernilai nol. URL yang dirujuk dua pesan tetap dihitung sekali.
+- Estimasi hanya menghitung media dari pesan dalam rentang atau batas jumlah pesan pada channel yang bisa diakses. Media yang diketahui terlalu besar ditampilkan sebagai dilewati. Arsip dengan opsi media mati memiliki antrean unduhan kosong.
+- Pada fixture besar, laporkan hasil estimasi dan ukuran file yang sudah diketahui, lalu bandingkan dengan antrean aktual dan durasi setiap tahap. Label durasi mencerminkan tahap yang benar-benar dihitung.
+
+### 2. Tampilkan progres media selama unduhan berjalan
+
+- Ambil hitungan awal sesudah antrean media disiapkan. Perbarui progres ketika perubahan status file sudah tersimpan, lalu gabungkan pembaruan memakai pembatas frekuensi progres yang sudah ada. Baca ulang jumlah akhir dari database saat tahap selesai, dibatalkan, atau dilanjutkan. [Worker media](src/media/media.js#L389) · [Pembaruan progres](src/export/harvest.js#L690)
+- Tampilkan file yang selesai, tersisa, gagal, dan dilewati karena ukuran atau akses. File yang masih berjalan tetap dihitung belum selesai. Setelah dashboard tersambung ulang, ambil kembali progres job yang tersimpan.
+
+**Kriteria lulus**
+
+- Tahan satu respons CDN simulasi selama lebih dari 10 detik sementara file lain selesai. Dashboard menampilkan file yang sudah selesai dalam lima detik pada koneksi lokal, meski kelompok unduhan masih berjalan.
+- Setelah batal, restart, atau lanjut, hitungan cocok dengan status di PostgreSQL dan setiap file terhitung sekali. Jumlah akhir cocok dengan rincian arsip.
+
+### 3. Tambahkan percobaan ulang media untuk ZIP parsial
+
+- Tambahkan **Coba lagi media** saat ada file yang gagal karena gangguan sementara seperti `network`, `timeout`, atau HTTP 5xx. Gunakan endpoint resume dan antrean export yang sudah ada, dengan pilihan untuk mulai dari tahap media. Backend menghitung kelayakan berdasarkan file dalam `export_job_media`. Tombol **Lanjutkan** menangani riwayat atau daftar thread yang belum selesai. [Endpoint resume](src/http/routes.js#L430) · [Pemilihan tahap](src/export/runner.js#L196)
+- Satu klik memberi satu percobaan tambahan per file yang memenuhi syarat. Gunakan batas yang sudah ada, maksimal tiga percobaan per file. File yang sudah tersimpan, melebihi batas ukuran, diblokir, atau gagal permanen seperti embed HTTP 400 atau 404 dilewati. Jika media sudah pulih di cache sebelum job dilanjutkan, pakai file tersebut saat menyusun ZIP pengganti.
+- Gunakan daftar pesan yang sudah dibekukan untuk job itu. Dalam satu transaksi, periksa status job dan antrean sebelum membuka kembali media yang dipilih. ZIP sebelumnya tetap bisa diunduh selama percobaan berlangsung dan diganti setelah ZIP baru berhasil ditulis serta metadata diperbarui. [Persiapan media sesuai cakupan](src/export/scope.js#L90) · [Publikasi ZIP](src/export/runner.js#L341)
+
+**Kriteria lulus**
+
+- Dua file dengan kegagalan jaringan dapat pulih lewat satu klik. Job mulai di tahap media dan arsip pengganti memuat ID pesan yang sama serta dua file tambahan. Antrean percobaan ulang mengecualikan file terlalu besar atau terblokir.
+- Klik ganda hanya membuat satu percobaan. Pembatalan, restart, dan kegagalan penyusunan ZIP tetap menyisakan unduhan ZIP sebelumnya. Setelah retry berhasil, indikator parsial sesuai dengan file yang masih belum lengkap.
+
+### 4. Verifikasi tujuh selisih pesan dari cache
+
+- Cocokkan ID dan urutan pesan yang hilang dengan batas 50, checkpoint, serta respons awal dan lanjutan yang diterima. Bandingkan hanya dalam percakapan yang diizinkan dan catat ID, jumlah, serta waktu. Perhatikan pesan yang sudah dihapus atau tidak lagi bisa dibaca ketika job dijalankan.
+- Gunakan Discord simulasi untuk respons awal 10 pesan, halaman berikutnya yang tumpang tindih, pesan yang dihapus, dan proses lanjut dari checkpoint. Ubah logika pembacaan setelah ada skenario yang membuktikan bahwa Discord mengembalikan pesan yang kemudian dilewatkan Solo. [Pembacaan riwayat](src/export/browser-history.js#L118)
+
+**Kriteria lulus**
+
+- Uji menghasilkan 50 ID terbaru yang unik jika tersedia dan seluruh ID jika riwayat yang bisa diakses lebih pendek. Untuk tujuh selisih akun asli, catat mana yang terverifikasi dan mana yang masih belum dapat disimpulkan.
+
+### Urutan dan QA rilis
+
+1. Perbaiki estimasi dan ukur durasi per tahap dengan fixture biasa serta fixture bermedia besar. Lanjutkan dengan progres unduhan selama file lambat masih berjalan.
+2. Tambahkan percobaan ulang media memakai penghitung dan cakupan yang sudah diperbaiki. Uji klik ganda, batas percobaan, pembatalan, restart, dan ketersediaan ZIP sebelumnya.
+3. Reproduksi selisih pesan dan jalankan regresi export untuk mode 50 pesan, 7 hari, dan rentang tanggal, termasuk filter akses, jeda kuota, dan viewer offline. Cocokkan ID pesan, jumlah file, serta SHA-256 arsip dengan hasil job.
+4. Terapkan ke instalasi lokal saat antrean aman untuk restart. Lakukan QA dengan Discord simulasi. Pengukuran ulang memakai akun asli mengikuti cakupan export yang diminta pengguna.

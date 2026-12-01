@@ -115,7 +115,7 @@ afterAll(async () => {
 const fullOptions = { scope: "all", servers: "all", includeDms: true, includeMedia: false, confirm: true };
 
 describe("B6: safe defaults", () => {
-  it("reads one initial batch per DM by default and skips server channels", async () => {
+  it("reads up to the newest 50 per DM by default and skips server channels", async () => {
     const since = Date.now();
     const job = await runner.create({});
     const done = await waitJob(job.id, ["done", "failed"], 240_000); // (on 2b3d52f this is a full export of everything)
@@ -130,8 +130,13 @@ describe("B6: safe defaults", () => {
     const touched = discordReads(since).filter((r) => guildChannelIds.has(r.path.split("/")[2]));
     expect(touched).toEqual([]);
     const dmReads = discordReads(since).filter((read) => read.status === 200);
-    expect(dmReads.every(({ query }) => query.before === undefined && query.after === undefined)).toBe(true);
-    expect(new Set(dmReads.map(({ path }) => path)).size).toBe(dmReads.length);
+    expect(dmReads.every(({ query }) => query.after === undefined && query.around === undefined)).toBe(true);
+    const initialReads = dmReads.filter(({ query }) => !query.before);
+    expect(new Set(initialReads.map(({ path }) => path)).size).toBe(initialReads.length);
+    const { rows: captured } = await q("SELECT channel_id::text AS id, fetched FROM export_cursor WHERE job_id = $1", [job.id]);
+    for (const { id, fetched } of captured) {
+      expect(fetched).toBe(fake.world.listMessages(fake.world.channels.get(id), { limit: 50 }).length);
+    }
   });
 
   it("full history of every server is refused without confirm; with it, the estimate is attached", async () => {

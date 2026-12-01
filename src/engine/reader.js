@@ -24,6 +24,7 @@ const ALLOWED_PATHS = [
   /^\/users\/@me\/guilds\/\d{1,25}\/member$/,
   /^\/guilds\/\d{1,25}$/,
   /^\/guilds\/\d{1,25}\/(channels|roles)$/,
+  /^\/guilds\/\d{1,25}\/threads\/active$/,
   /^\/channels\/\d{1,25}$/,
   /^\/channels\/\d{1,25}\/messages$/,
   /^\/channels\/\d{1,25}\/pins$/,

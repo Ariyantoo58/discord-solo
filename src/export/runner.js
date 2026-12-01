@@ -14,9 +14,12 @@ import { getSetting } from "../store/settings.js";
 import { BrowserExportHistory } from "./browser-history.js";
 import { buildArchive } from "./build.js";
 import { blockError, ExportAborted, estimateExport, hasPendingThreadDiscovery, mediaPhase, messagesPhase, pruneVoiceCursors, snapshotPhase, threadsPhase } from "./harvest.js";
+import { MEDIA_RECOVERY_AVAILABLE, RETRYABLE_MEDIA } from "./media-recovery.js";
+import { ACCESSIBLE_EXPORT_CURSOR } from "./scope.js";
 
 const xlog = log.child("[export-runner]");
 const PHASES = ["snapshot", "threads", "messages", "media", "build"];
+const TIMED_PHASES = new Set(["messages", "media", "build"]);
 const TRANSIENT = new Set(["no_page", "no_token", "transport_failed", "server_error", "rate_limited", "discord_not_connected"]);
 // B6: an export whose minimal estimate is above this many Discord calls needs the owner's explicit confirm; so does
 // any window longer than CONFIRM_ABOVE_DAYS (or with no start: the full history).
@@ -32,7 +35,7 @@ async function requireIdleExportQueue(client) {
 }
 
 /**
- * The default reads the first batch of each DM. Servers and full history are explicit choices.
+ * The default reads the last 50 messages of each DM. Servers and full history are explicit choices.
  *   scope:   "latest" (default) | "recent" (`days`) | "range" (`from` / `to`) | "all" (full history, confirm)
  *   servers: "none" (default) | "selected" (`guildIds`) | "all" (confirm)
  */
@@ -163,8 +166,9 @@ export class ExportRunner {
 
   async get(id) {
     const { rows } = await q(
-      `SELECT id, status, phase, options, progress, error, zip_name, zip_bytes, zip_sha256, created_at, started_at, finished_at
-         FROM export_job WHERE id = $1`,
+      `SELECT id, status, phase, options, progress, error, zip_name, zip_bytes, zip_sha256, created_at, started_at, finished_at,
+              COALESCE(${MEDIA_RECOVERY_AVAILABLE}, false) AS "canRetryMedia"
+         FROM export_job j WHERE id = $1`,
       [id]
     );
     return rows[0] || null;
@@ -172,8 +176,9 @@ export class ExportRunner {
 
   async list(limit = 20) {
     const { rows } = await q(
-      `SELECT id, status, phase, options, progress, error, zip_name, zip_bytes, zip_sha256, created_at, started_at, finished_at
-         FROM export_job ORDER BY created_at DESC LIMIT $1`,
+      `SELECT id, status, phase, options, progress, error, zip_name, zip_bytes, zip_sha256, created_at, started_at, finished_at,
+              COALESCE(${MEDIA_RECOVERY_AVAILABLE}, false) AS "canRetryMedia"
+         FROM export_job j ORDER BY created_at DESC LIMIT $1`,
       [limit]
     );
     return rows;
@@ -192,17 +197,40 @@ export class ExportRunner {
   }
 
   /** Continue a failed, cancelled or partially archived job from its checkpoints. */
-  async resume(id) {
+  async resume(id, mode) {
+    if (mode !== undefined && mode !== "media") throw bad("invalid_resume_mode");
     this._readerBlocked();
     const resumed = await tx(async (client) => {
-      const { rows: [job] } = await client.query("SELECT status, phase, zip_name, options FROM export_job WHERE id = $1 FOR UPDATE", [id]);
+      if (mode === "media") await requireIdleExportQueue(client);
+      else await client.query("SELECT pg_advisory_xact_lock(4610018612)");
+      const { rows: [job] } = await client.query(
+        `SELECT status, phase, zip_name, options, progress, ${MEDIA_RECOVERY_AVAILABLE} AS "canRetryMedia"
+           FROM export_job j WHERE id = $1 FOR UPDATE`, [id]
+      );
       if (!job || !["failed", "cancelled", "done"].includes(job.status)) return false;
+      if (mode === "media" || job.progress.mediaRetry === true) {
+        if (mode !== "media") await requireIdleExportQueue(client);
+        if (!job.canRetryMedia) return false;
+        if (!job.progress.mediaRetry) {
+          await client.query(
+            `UPDATE export_job_media r SET retry_state = 'queued' FROM media m
+              WHERE r.job_id = $1 AND r.url_key = m.url_key AND ${RETRYABLE_MEDIA}`, [id]
+          );
+        }
+        await client.query(
+          `UPDATE export_job SET status = 'queued', phase = 'media', error = NULL, finished_at = NULL, updated_at = now(),
+             progress = (progress - 'autoRetries' - 'retryAt' - 'pausedFor' - 'mediaRetryResult') ||
+                        '{"phase":"media","mediaRetry":true}'::jsonb WHERE id = $1`, [id]
+        );
+        return true;
+      }
       let retryPhase = null;
       if (job.zip_name) {
         const { rows: [missing] } = await client.query(
-          `SELECT COALESCE(bool_or(active_threads_state = 'error' OR archived_threads_state = 'error'), false) AS threads,
-                  COALESCE(bool_or(state = 'error' OR history_stop = 'stalled'), false) AS messages
-             FROM export_cursor WHERE job_id = $1`, [id]
+          `SELECT COALESCE(bool_or(ec.active_threads_state = 'error' OR ec.archived_threads_state = 'error'), false) AS threads,
+                  COALESCE(bool_or(ec.state = 'error' OR ec.history_stop = 'stalled'), false) AS messages
+             FROM export_cursor ec JOIN channel c ON c.id = ec.channel_id
+            WHERE ec.job_id = $1 AND ${ACCESSIBLE_EXPORT_CURSOR}`, [id]
         );
         if (job.options.scope !== "latest" && missing.threads) retryPhase = "threads";
         else if (missing.messages) retryPhase = "messages";
@@ -216,6 +244,7 @@ export class ExportRunner {
         `UPDATE export_job SET status = 'queued', error = NULL, phase = $2, finished_at = NULL, updated_at = now(),
            message_scope_ready = message_scope_ready AND NOT $3,
            progress = (progress - 'autoRetries' - 'retryAt' - 'pausedFor') || jsonb_build_object('phase', $2::text)
+                      || CASE WHEN $3 AND zip_name IS NOT NULL THEN '{"archiveScopeChanged":true}'::jsonb ELSE '{}'::jsonb END
          WHERE id = $1`,
         [id, retryPhase ?? job.phase, Boolean(retryPhase)]
       );
@@ -294,16 +323,18 @@ export class ExportRunner {
     const progress = this._progress(job);
     try {
       const { rows: [started] } = await q(
-        "UPDATE export_job SET status = 'running', started_at = COALESCE(started_at, now()), updated_at = now() WHERE id = $1 RETURNING started_at", [id]
+        "UPDATE export_job SET status = 'running', started_at = COALESCE(started_at, now()), updated_at = now() WHERE id = $1 AND status = 'queued' RETURNING started_at", [id]
       );
+      if (!started) return;
       job.started_at = started.started_at;
       const account = await getAccount();
       if (!account.discord_user_id) throw Object.assign(new Error("account_not_connected"), { code: "account_not_connected" });
       const reader = this.session.reader;
-      const ctx = { reader, history: this.history, signal: controller.signal, progress, accountId: account.discord_user_id };
+      const retryMedia = job.progress.mediaRetry === true;
+      const ctx = { reader, history: this.history, signal: controller.signal, progress, accountId: account.discord_user_id, retryMedia };
       let startAt = Math.max(0, PHASES.indexOf(job.phase || "snapshot"));
-      await pruneVoiceCursors(job, progress);
-      if (job.options.scope !== "latest") {
+      if (!retryMedia) await pruneVoiceCursors(job, progress);
+      if (!retryMedia && job.options.scope !== "latest") {
         const threadsAt = PHASES.indexOf("threads");
         if (startAt <= threadsAt && !job.options.historyUntil) {
           job.options.historyUntil = new Date(job.created_at).toISOString();
@@ -320,12 +351,20 @@ export class ExportRunner {
         // B6: nothing continues (not even the build of a ZIP that would be called "done") while Discord refuses the account.
         const blocked = blockError(reader);
         if (blocked) throw blocked;
-        if (phase !== "build" && this.session.state !== "connected") {
+        if (!retryMedia && phase !== "build" && this.session.state !== "connected") {
           await this._waitConnected(controller.signal);
         }
         await q("UPDATE export_job SET phase = $2, updated_at = now() WHERE id = $1", [id, phase]);
         progress.set({ phase, retryAt: null, pausedFor: null, error: null });
+        const startedAt = Date.now();
+        if (!retryMedia && TIMED_PHASES.has(phase)) {
+          const timings = progress.get("timings") || {};
+          progress.set({ timings: { ...timings, [phase]: {
+            startedAt: new Date(startedAt).toISOString(), interrupted: Boolean(timings[phase]),
+          } }, ...(phase === "media" ? { mediaConcurrency: config.media.concurrency, mediaDownloadBytes: 0, mediaDownloaded: 0 } : {}) });
+        }
         await progress.flush();
+        let built;
         if (phase === "snapshot") await snapshotPhase(job, ctx);
         else if (phase === "threads") await threadsPhase(job, ctx);
         else if (phase === "messages") {
@@ -336,13 +375,24 @@ export class ExportRunner {
           }
         }
         else if (phase === "media") await mediaPhase(job, ctx);
-        if (phase !== "build") progress.set({ autoRetries: 0, pausedFor: null }); // a phase finished: progress was made
-        else if (phase === "build") {
+        else if (phase === "build") built = await buildArchive(job, ctx);
+        if (controller.signal.aborted) throw new ExportAborted();
+        if (!retryMedia && TIMED_PHASES.has(phase)) {
+          const timings = progress.get("timings");
+          const finishedAt = Date.now();
+          progress.set({ timings: { ...timings, [phase]: {
+            ...timings[phase], finishedAt: new Date(finishedAt).toISOString(), durationMs: finishedAt - startedAt,
+          } } });
+        }
+        if (phase !== "build") progress.set({ autoRetries: 0, pausedFor: null });
+        else {
           const previous = this.zipPathFor(job);
-          const built = await buildArchive({ ...job, started_at: job.started_at }, ctx);
-          progress.set({ phase: "done", counts: built.counts, incompleteChannels: built.counts.partialChannels });
-          await progress.flush("done", built);
-          if (previous && previous !== built.zipPath) {
+          const completed = { phase: "done", mediaRetry: false,
+            ...(retryMedia ? { mediaRetryResult: built ? "updated" : "unchanged", timingsReused: true } : {}),
+            ...(built ? { counts: built.counts, incompleteChannels: built.counts.partialChannels, archiveScopeChanged: false,
+              archiveMediaBytes: built.mediaBytes } : {}) };
+          await progress.flush("done", built, completed);
+          if (built && previous && previous !== built.zipPath) {
             await fs.promises.rm(previous, { force: true }).catch((error) => xlog.warn("could not remove previous ZIP", { id, error }));
           }
         }
@@ -378,7 +428,7 @@ export class ExportRunner {
       }
       if (!cancelled) xlog.error("export failed", { id, error });
       const flagged = ACCOUNT_FLAG_CODES.includes(code);
-      const recent = flagged ? this.session?.reader?.blocked?.recentChannels || [] : [];
+      const recent = flagged && !job.progress.mediaRetry ? this.session?.reader?.blocked?.recentChannels || [] : [];
       if (recent.length) {
         // The run of refusals before the flag looked like "no access" one channel at a time: read them again on resume.
         await q(
@@ -429,19 +479,25 @@ export class ExportRunner {
       lastPush = now;
       this.hub.broadcast("export.progress", { id: job.id, status: "running", progress: { ...state, reader: { ...this.session.reader.stats } } });
     };
-    const flush = (status = null, archive = null) => {
+    const flush = (status = null, archive = null, completion = null) => {
       const pending = flushQueue.then(async () => {
         if (!dirty && !status) return;
         dirty = false;
         state.updatedAt = new Date().toISOString();
-        const { rows: [fresh] } = await q(
+        const update = (query) => query(
           `UPDATE export_job SET progress = $2, status = COALESCE($3, status), updated_at = now(),
              phase = CASE WHEN $3 = 'done' THEN 'done' ELSE phase END,
              zip_name = COALESCE($4, zip_name), zip_bytes = COALESCE($5, zip_bytes), zip_sha256 = COALESCE($6, zip_sha256),
              finished_at = CASE WHEN $3 = 'done' THEN now() ELSE finished_at END
            WHERE id = $1 RETURNING status, progress, zip_name, zip_bytes, error`,
-          [job.id, JSON.stringify(state), status, archive?.zipName, archive?.bytes, archive?.sha256]
-        ).catch((error) => { dirty = true; throw error; });
+          [job.id, JSON.stringify({ ...state, ...completion }), status, archive?.zipName, archive?.bytes, archive?.sha256]
+        );
+        const { rows: [fresh] } = await (archive ? tx(async (client) => {
+          await client.query("UPDATE export_job_media SET published_in_zip = (url_key = ANY($2::text[])) WHERE job_id = $1",
+            [job.id, archive.mediaKeys]);
+          return update(client.query.bind(client));
+        }) : update(q)).catch((error) => { dirty = true; throw error; });
+        if (completion) Object.assign(state, completion);
         if (fresh) this.hub.broadcast("export.progress", { id: job.id, status: fresh.status, progress: fresh.progress, zipName: fresh.zip_name, zipBytes: fresh.zip_bytes, error: fresh.error });
       });
       flushQueue = pending.catch(() => {});

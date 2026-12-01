@@ -12,8 +12,7 @@ import { q } from "../db/pool.js";
 import log from "../log.js";
 import { avatarUrl, collectMessageMedia, guildIconUrl, mediaAbsPath, mediaRelPath, mediaUrlKey } from "../media/media.js";
 import { compactMessage } from "./archive-format.js";
-import { FIRST_BATCH_LIMIT } from "./harvest.js";
-import { effectiveEnd, exportUsers, freezeExportMessages, prepareExportMedia, SERVER_CHANNEL_MESSAGE_LIMIT } from "./scope.js";
+import { ACCESSIBLE_EXPORT_CURSOR, effectiveEnd, exportUsers, freezeExportMessages, LATEST_MESSAGE_LIMIT, prepareExportMedia, SERVER_CHANNEL_MESSAGE_LIMIT } from "./scope.js";
 
 const blog = log.child("[export-build]");
 const VIEWER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "viewer");
@@ -50,9 +49,12 @@ async function loadMedia(jobId) {
   const files = new Map(); // relPath -> absPath
   let after = "";
   let skipped = 0;
+  let lostPublished = false;
+  let mediaBytes = 0;
+  const mediaKeys = [];
   for (;;) {
     const { rows } = await q(
-      `SELECT r.url_key, m.kind, m.status, m.sha256, m.ext FROM export_job_media r LEFT JOIN media m USING (url_key)
+      `SELECT r.url_key, r.published_in_zip, m.kind, m.status, m.sha256, m.ext FROM export_job_media r LEFT JOIN media m USING (url_key)
         WHERE r.job_id = $1 AND r.url_key > $2 ORDER BY r.url_key LIMIT 5000`,
       [jobId, after]
     );
@@ -61,11 +63,20 @@ async function loadMedia(jobId) {
       after = r.url_key;
       let abs = null;
       let rel = null;
+      let size = 0;
       if (r.status === "done" && /^[a-f0-9]{64}$/.test(r.sha256 ?? "") && /^[a-z0-9]{1,8}$/.test(r.ext ?? "")) {
         abs = mediaAbsPath(r.sha256, r.ext);
-        if (fs.statSync(abs, { throwIfNoEntry: false })?.isFile()) rel = `media/${mediaRelPath(r.sha256, r.ext)}`;
+        const stat = fs.statSync(abs, { throwIfNoEntry: false });
+        if (stat?.isFile()) {
+          rel = `media/${mediaRelPath(r.sha256, r.ext)}`;
+          size = stat.size;
+        }
       }
-      if (!rel) skipped += 1;
+      if (rel) mediaKeys.push(r.url_key);
+      else {
+        skipped += 1;
+        lostPublished ||= r.published_in_zip === true;
+      }
       const entry = { path: rel, status: rel ? "done" : r.status === "done" ? "failed" : r.status ?? "missing" };
       media.set(r.url_key, entry);
       if (r.kind === "emoji") {
@@ -75,10 +86,13 @@ async function loadMedia(jobId) {
         const m = r.url_key.match(/\/stickers\/(\d+)\.\w+$/);
         if (m) media.set(`sticker:${m[1]}`, entry);
       }
-      if (rel) files.set(rel, abs);
+      if (rel && !files.has(rel)) {
+        files.set(rel, abs);
+        mediaBytes += size;
+      }
     }
   }
-  return { media, files, skipped };
+  return { media, files, skipped, mediaKeys, lostPublished, mediaBytes };
 }
 
 /** Lazily stream one channel's frozen message IDs in order. */
@@ -97,13 +111,12 @@ async function* scanChannel(jobId, channelId) {
   }
 }
 
-export async function buildArchive(job, { progress, signal }) {
-  checkDisk(config.exporter.minFreeBytes);
+export async function buildArchive(job, { progress, signal, retryMedia = false }) {
   const opts = job.options;
-  const firstBatchOnly = opts.scope === "latest";
+  const latest = opts.scope === "latest";
   const includeMedia = opts.includeMedia !== false;
   const pageSize = config.exporter.pageSize;
-  await freezeExportMessages(job, signal);
+  if (!retryMedia) await freezeExportMessages(job, signal);
 
   const { rows: account } = await q("SELECT discord_user_id::text AS id, username, global_name, avatar FROM account WHERE id = 1");
   const acc = account[0] || {};
@@ -111,7 +124,7 @@ export async function buildArchive(job, { progress, signal }) {
     `SELECT ec.channel_id::text AS id, ec.state, ec.error, ec.history_stop, c.kind, c.type, c.name, c.topic, c.position, c.nsfw,
             c.guild_id::text AS guild_id, c.parent_id::text AS parent_id, c.recipient_ids, c.thread_meta, c.raw,
             c.message_request, c.spam, ec.active_threads_state, ec.archived_threads_state, ec.active_threads_error, ec.archived_threads_error
-       FROM export_cursor ec JOIN channel c ON c.id = ec.channel_id WHERE ec.job_id = $1 ORDER BY ec.ord`,
+       FROM export_cursor ec JOIN channel c ON c.id = ec.channel_id WHERE ec.job_id = $1 AND ${ACCESSIBLE_EXPORT_CURSOR} ORDER BY ec.ord`,
     [job.id]
   );
   const { rows: stats } = await q(
@@ -120,8 +133,11 @@ export async function buildArchive(job, { progress, signal }) {
   );
   const statById = new Map(stats.map((s) => [s.id, s]));
 
-  const userRows = includeMedia ? await prepareExportMedia(job, { signal }) : await exportUsers(job.id);
-  const { media, files, skipped } = includeMedia ? await loadMedia(job.id) : { media: new Map(), files: new Map(), skipped: 0 };
+  const userRows = includeMedia && !retryMedia ? await prepareExportMedia(job, { signal }) : await exportUsers(job.id);
+  const { media, files, skipped, mediaKeys, lostPublished, mediaBytes } = includeMedia ? await loadMedia(job.id)
+    : { media: new Map(), files: new Map(), skipped: 0, mediaKeys: [], lostPublished: false, mediaBytes: 0 };
+  if (retryMedia && (lostPublished || !(skipped < job.progress.counts?.mediaSkipped))) return null;
+  checkDisk(config.exporter.minFreeBytes);
   const mediaPath = (url) => media.get(mediaUrlKey(url)?.slice(0, 2000))?.path ?? null;
   const users = {};
   for (const u of userRows) {
@@ -136,7 +152,6 @@ export async function buildArchive(job, { progress, signal }) {
   // Manifest tree.
   const statusOf = (c) => {
     const n = statById.get(c.id)?.n || 0;
-    if (c.state === "no_access") return "no_access";
     if (c.state === "error" || c.error) return "error";
     if (c.state === "skipped") return "skipped";
     if (c.state !== "done") return "error";
@@ -157,7 +172,7 @@ export async function buildArchive(job, { progress, signal }) {
       ...(c.history_stop ? { historyStop: c.history_stop } : {}),
     };
   };
-  const threadDiscovery = (c) => !firstBatchOnly && c.kind === "guild" ? { threadDiscovery: {
+  const threadDiscovery = (c) => !latest && c.kind === "guild" ? { threadDiscovery: {
     active: { status: c.active_threads_state, error: c.active_threads_error },
     archived: { status: c.archived_threads_state, error: c.archived_threads_error },
   } } : {};
@@ -186,9 +201,10 @@ export async function buildArchive(job, { progress, signal }) {
       if (r?.id && /^\d{1,25}$/.test(String(r.id)) && typeof r.name === "string") roles[String(r.id)] = { n: r.name.slice(0, 100) };
     }
   }
+  const usedCategories = [...new Set(cursors.filter((c) => c.kind === "guild" && c.parent_id).map((c) => c.parent_id))];
   const { rows: categories } = await q(
-    "SELECT id::text, guild_id::text, name, position FROM channel WHERE guild_id = ANY($1::bigint[]) AND type = 4 AND deleted_at IS NULL ORDER BY position NULLS LAST, id",
-    [guildIds]
+    "SELECT id::text, guild_id::text, name, position FROM channel WHERE id = ANY($1::bigint[]) AND type = 4 AND deleted_at IS NULL ORDER BY position NULLS LAST, id",
+    [usedCategories]
   );
   const guilds = guildRows.map((g) => {
     const top = cursors.filter((c) => c.guild_id === g.id && c.kind === "guild");
@@ -230,7 +246,7 @@ export async function buildArchive(job, { progress, signal }) {
     users: Object.keys(users).length,
     limitedChannels: cursors.filter((c) => c.history_stop === "limit").length,
     partialChannels: cursors.filter((c) => c.history_stop === "stalled" || c.state === "error").length,
-    failedThreadLists: firstBatchOnly ? 0 : cursors.reduce((n, c) => n + Number(c.active_threads_state === "error") + Number(c.archived_threads_state === "error"), 0),
+    failedThreadLists: latest ? 0 : cursors.reduce((n, c) => n + Number(c.active_threads_state === "error") + Number(c.archived_threads_state === "error"), 0),
   };
   const partialArchive = counts.partialChannels + counts.failedThreadLists + counts.mediaSkipped > 0;
   const manifest = {
@@ -240,9 +256,9 @@ export async function buildArchive(job, { progress, signal }) {
     partial: partialArchive,
     account: { id: acc.id || null, username: acc.username || null, globalName: acc.global_name || null, avatar: mediaPath(avatarUrl(acc.id, acc.avatar)) },
     options: {
-      scope: firstBatchOnly ? "latest" : opts.from || opts.to ? "range" : "all",
-      ...(firstBatchOnly ? { messageLimit: FIRST_BATCH_LIMIT } : {}),
-      ...(!firstBatchOnly && guildRows.length ? { serverChannelLimit: SERVER_CHANNEL_MESSAGE_LIMIT } : {}),
+      scope: latest ? "latest" : opts.from || opts.to ? "range" : "all",
+      ...(latest ? { messageLimit: LATEST_MESSAGE_LIMIT } : {}),
+      ...(!latest && guildRows.length ? { serverChannelLimit: SERVER_CHANNEL_MESSAGE_LIMIT } : {}),
       from: opts.from || null,
       to: effectiveEnd(opts),
       includeMedia,
@@ -387,7 +403,7 @@ export async function buildArchive(job, { progress, signal }) {
     throw error;
   }
   blog.info("archive built", { job: job.id, bytes, messages: counts.messages, media: counts.media });
-  return { zipName, zipPath: finalPath, bytes, sha256, counts };
+  return { zipName, zipPath: finalPath, bytes, sha256, counts, mediaKeys, mediaBytes };
 }
 
 /** One stored message -> its archive form; a malformed raw object degrades to a minimal entry, never a failed export. */

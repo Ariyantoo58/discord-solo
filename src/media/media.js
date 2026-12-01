@@ -10,7 +10,7 @@ import https from "node:https";
 import net from "node:net";
 import path from "node:path";
 import config from "../config.js";
-import { q } from "../db/pool.js";
+import { q, tx } from "../db/pool.js";
 import log from "../log.js";
 
 const mlog = log.child("[media]");
@@ -386,12 +386,14 @@ export async function queueMedia(items, { query = q, preserveExisting = false } 
  * thrown after the workers end. A flag answer to an expired-link refresh stops the same way instead of being taken
  * for "no fresh link".
  */
-export async function downloadPendingMedia({ jobId, limit = 1000, concurrency = config.media.concurrency, refreshUrl = null, signal, shouldStop = () => null }) {
+export async function downloadPendingMedia({ jobId, limit = 1000, concurrency = config.media.concurrency, refreshUrl = null,
+  retryOnly = false, signal, shouldStop = () => null, onDownload = () => {} }) {
   const { rows } = await q(
     `SELECT m.id, m.url, m.url_key, m.kind, m.filename, r.channel_id::text, r.message_id::text
        FROM export_job_media r JOIN media m USING (url_key)
-      WHERE r.job_id = $1 AND m.status = 'pending' ORDER BY m.id LIMIT $2`,
-    [jobId, limit]
+      WHERE r.job_id = $1 AND (CASE WHEN $3 THEN r.retry_state = 'queued' ELSE m.status = 'pending' END)
+      ORDER BY m.id LIMIT $2`,
+    [jobId, limit, retryOnly]
   );
   let index = 0;
   let diskChecked = 0;
@@ -409,6 +411,10 @@ export async function downloadPendingMedia({ jobId, limit = 1000, concurrency = 
         assertFreeSpace();
       }
       const row = rows[index++];
+      if (retryOnly) {
+        await retryMediaFile(jobId, row, signal, onDownload);
+        continue;
+      }
       let url = row.url;
       let refreshed = false;
       for (;;) {
@@ -420,6 +426,7 @@ export async function downloadPendingMedia({ jobId, limit = 1000, concurrency = 
              WHERE id = $1`,
             [row.id, result.sha256, result.ext, result.bytes, result.contentType]
           );
+          onDownload(result.bytes);
           break;
         } catch (error) {
           // A cancel is not a failure: the file stays pending and a resumed job downloads it (review #21).
@@ -455,4 +462,44 @@ export async function downloadPendingMedia({ jobId, limit = 1000, concurrency = 
   await Promise.all(Array.from({ length: Math.max(1, concurrency) }, () => worker().catch((error) => { stopError ??= error; })));
   if (stopError) throw stopError;
   return rows.length;
+}
+
+async function retryMediaFile(jobId, row, signal, onDownload) {
+  const claimed = await tx(async (client) => {
+    const { rowCount } = await client.query(
+      "UPDATE export_job_media SET retry_state = 'claimed' WHERE job_id = $1 AND url_key = $2 AND retry_state = 'queued'",
+      [jobId, row.url_key]
+    );
+    if (!rowCount) return null;
+    const { rows: [file] } = await client.query(
+      `UPDATE media SET attempts = attempts + 1, updated_at = now()
+        WHERE id = $1 AND status IN ('failed', 'pending') AND attempts < 3 RETURNING url`, [row.id]
+    );
+    if (!file) await client.query("UPDATE export_job_media SET retry_state = NULL WHERE job_id = $1 AND url_key = $2", [jobId, row.url_key]);
+    return file;
+  });
+  if (!claimed) return;
+  let result;
+  let code;
+  try {
+    result = await downloadToStore(claimed.url, { filename: row.filename, signal });
+  } catch (error) {
+    if (signal?.aborted) return; // A reserved attempt is reconciled on exit or startup.
+    code = error?.code || "network";
+  }
+  await tx(async (client) => {
+    if (result) {
+      await client.query(
+        `UPDATE media SET status = 'done', sha256 = $2, ext = $3, stored_bytes = $4,
+           content_type = COALESCE(NULLIF($5, ''), content_type), error = NULL, updated_at = now() WHERE id = $1`,
+        [row.id, result.sha256, result.ext, result.bytes, result.contentType]
+      );
+    } else {
+      const status = code === "too_large" ? "too_large" : code === "blocked" ? "blocked" : "failed";
+      await client.query("UPDATE media SET status = $2, error = $3, updated_at = now() WHERE id = $1 AND status <> 'done'", [row.id, status, code]);
+      if (status === "failed") mlog.warn("media retry failed", { kind: row.kind, code });
+    }
+    await client.query("UPDATE export_job_media SET retry_state = NULL WHERE job_id = $1 AND url_key = $2", [jobId, row.url_key]);
+  });
+  if (result) onDownload(result.bytes);
 }

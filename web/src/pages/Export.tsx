@@ -44,10 +44,10 @@ const CONFIRM_ABOVE_DAYS = 90;
 const dateLabel = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium" });
 
 const SCOPES = [
-	{ id: "latest", name: "Pesan terbaru", detail: "Satu batch awal, maksimal 50 pesan per percakapan." },
-	{ id: "recent", name: "Beberapa hari terakhir", detail: "Tentukan berapa hari ke belakang." },
-	{ id: "range", name: "Rentang tanggal", detail: "Pilih tanggal mulai atau akhir." },
-	{ id: "all", name: "Semua riwayat", detail: "Semua tanggal, mengikuti batas per channel teks server." },
+	{ id: "latest", name: "50 pesan terakhir", detail: "Pilihan default yang biasanya jauh lebih cepat. Mengambil 50 pesan terbaru per percakapan, atau seluruh pesan jika jumlahnya kurang dari 50." },
+	{ id: "recent", name: "Beberapa hari terakhir", detail: "Rentang 7 hari atau lebih biasanya lebih lama. Solo menggulir chat untuk memuat pesan lama bila perlu." },
+	{ id: "range", name: "Rentang tanggal", detail: "Pilih tanggal mulai atau akhir. Rentang yang lebih panjang biasanya memerlukan lebih banyak waktu." },
+	{ id: "all", name: "Semua riwayat", detail: "Biasanya paling lama. Mencakup semua tanggal sesuai batas per channel teks server." },
 ] as const;
 
 function percent(job: ExportJob) {
@@ -57,7 +57,11 @@ function percent(job: ExportJob) {
 	if (phase === "snapshot") return 2;
 	if (phase === "threads") return 5 + 10 * ((p.threadParentsDone || 0) / Math.max(1, p.threadParents || 1));
 	if (phase === "messages") return 15 + 60 * ((p.channelsDone || 0) / Math.max(1, p.channelsTotal || 1));
-	if (phase === "media") return 80;
+	if (phase === "media") {
+		const media = p.media;
+		const settled = media ? media.done + media.failed + media.tooLarge + media.blocked : 0;
+		return 80 + (media?.pending === undefined ? 0 : 5 * settled / Math.max(1, settled + media.pending));
+	}
 	if (phase === "build") return 85 + 14 * ((p.build?.chunksDone || 0) / Math.max(1, p.build?.chunksTotal || 1));
 	return 0;
 }
@@ -66,7 +70,7 @@ function describeOptions(o: ExportJob["options"]) {
 	if (o.preset === "everything") return `Export semua${o.includeRequests ? " (termasuk permintaan pesan & spam)" : ""}${o.includeMedia === false ? " · tanpa media" : ""}`;
 	const range =
 		o.scope === "latest"
-			? "batch awal, maks. 50 pesan per percakapan"
+			? "50 pesan terbaru per percakapan"
 			: o.scope === "all"
 			? "semua riwayat"
 			: o.scope === "recent" || (o.days && !o.to)
@@ -106,22 +110,27 @@ function EstimateText({ estimate }: { estimate: ExportEstimate }) {
 				</div>
 				<div data-testid="estimate-duration">
 					<strong>{minimumOnly ? minimumDuration : `≈ ${likelyDuration}`}</strong>
-					<span>{minimumOnly ? "Perkiraan minimum" : "Perkiraan durasi"}</span>
+					<span>{minimumOnly ? "Perkiraan minimum baca Discord" : "Perkiraan durasi baca Discord"}</span>
 					{!minimumOnly && minMs >= 60_000 && minMs < likelyMs && minimumDuration !== likelyDuration && (
 						<small>Minimal {minimumDuration}</small>
 					)}
 					{caps && <small>Batas {num(caps.perHour)} per jam · {num(caps.perDay)} per hari</small>}
 				</div>
+				{estimate.duration?.mediaMs !== undefined && <div><strong>{duration(estimate.duration.mediaMs)}</strong><span>Perkiraan tahap media</span></div>}
+				{estimate.duration?.buildMs !== undefined && <div><strong>{duration(estimate.duration.buildMs)}</strong><span>Perkiraan penyusunan ZIP</span></div>}
 			</div>
 			<p>{num(estimate.channels)} percakapan{estimate.servers ? ` · ${num(estimate.servers)} server` : ""}{estimate.dms ? ` · ${num(estimate.dms)} DM` : ""}.
-				{estimate.messageLimit ? ` Maksimal ${num(estimate.messageLimit)} pesan per percakapan.`
+				{estimate.messageLimit ? ` Target ${num(estimate.messageLimit)} pesan terbaru per percakapan.`
 					: estimate.messages ? ` Sekitar ${num(estimate.messages.likely)} pesan dari data yang diketahui.` : ""}
 			</p>
 			{estimate.serverChannelLimit && <p>Maksimal {num(estimate.serverChannelLimit)} pesan terbaru per channel teks server.</p>}
 			{estimate.media && (
 				<p data-testid="estimate-media">
-					Sekitar {num(estimate.media.likely)} unduhan file & gambar
-					{calls?.mediaRefresh ? ` dan ${num(calls.mediaRefresh)} permintaan baca untuk memperbarui tautan file` : ""}.
+					{estimate.media.pending === undefined ? `Sekitar ${num(estimate.media.likely)} unduhan file & gambar` :
+						`${num(estimate.media.known)} referensi media diketahui · ${num(estimate.media.cached ?? 0)} di cache · ${num(estimate.media.pending)} perlu diunduh · ${num(estimate.media.skipped ?? 0)} dilewati`}
+					{estimate.media.pending ? ` · ${bytes(estimate.media.knownDownloadBytes || 0)} ukuran unduhan yang diketahui` : ""}
+					{calls?.mediaRefresh ? ` · ${num(calls.mediaRefresh)} permintaan baca untuk memperbarui tautan file` : ""}.
+					{estimate.media.lowerBound && " Angka dari data lokal dapat bertambah setelah riwayat dimuat atau ukuran file diketahui."}
 				</p>
 			)}
 			{minimumOnly && (
@@ -147,7 +156,7 @@ function JobCard({ job, onChange }: { job: ExportJob; onChange: () => void }) {
 	const skippedMedia = p.counts?.mediaSkipped ?? 0;
 	const archiveReady = Boolean(job.zip_name);
 	const partialArchive = archiveReady && partial + failedThreadLists + skippedMedia > 0;
-	const resumable = job.status === "failed" || job.status === "cancelled" || (job.status === "done" && partial + failedThreadLists > 0);
+	const resumable = !p.mediaRetry && (job.status === "failed" || job.status === "cancelled" || (job.status === "done" && partial + failedThreadLists > 0));
 	const channelProgress = scanningThreads
 		? p.threadParents === undefined
 			? "Menyiapkan daftar channel untuk diperiksa…"
@@ -200,6 +209,11 @@ function JobCard({ job, onChange }: { job: ExportJob; onChange: () => void }) {
 							Lanjutkan
 						</button>
 					)}
+					{!active && job.canRetryMedia && (
+						<button className="btn" type="button" data-testid="export-retry-media" onClick={() => call(() => api(`/export/${job.id}/resume`, {
+							method: "POST", body: { mode: "media" },
+						}))}>Coba lagi media</button>
+					)}
 					{!active && (
 						<button className="btn ghost" type="button" onClick={remove}>
 							Hapus
@@ -217,14 +231,16 @@ function JobCard({ job, onChange }: { job: ExportJob; onChange: () => void }) {
 				{channelProgress}
 				{scanningThreads && p.channelsTotal ? ` · ${num(p.channelsTotal)} percakapan dalam daftar` : ""}
 				{messages ? ` · ${num(messages)} pesan` : ""}
-				{p.media ? ` · media ${p.media.done} ok${p.media.failed ? `, ${p.media.failed} gagal` : ""}${p.media.tooLarge ? `, ${p.media.tooLarge} terlalu besar` : ""}` : ""}
+				{p.media ? <span data-testid="export-media-counts"> · Media {num(p.media.done)} selesai{p.media.pending !== undefined ? `, ${num(p.media.pending)} tersisa` : ""}
+					{`, ${num(p.media.failed)} gagal, ${num(p.media.tooLarge)} terlalu besar, ${num(p.media.blocked)} diblokir`}</span> : ""}
 				{scanningThreads && !!p.threadDiscovery?.failed && ` · ${num(p.threadDiscovery.failed)} daftar thread gagal`}
 				{!!p.threadDiscovery?.noAccess && ` · ${num(p.threadDiscovery.noAccess)} daftar thread tanpa akses`}
 				{active && p.current?.name && (phase === "messages"
 					? ` · ${p.current.name} (${num(p.current.fetched ?? 0)} pesan diambil)`
-					: scanningThreads ? ` · ${p.current.name} (${p.current.step === "archived" ? "arsip" : "aktif"})` : "")}
+					: scanningThreads ? ` · ${p.current.name} (${p.current.step === "archived" ? "arsip" : "aktif"}${p.current.pages ? `, ${num(p.current.pages)} halaman diperiksa` : ""})` : "")}
 				{job.status === "done" && job.zip_sha256 ? ` · sha256 ${job.zip_sha256.slice(0, 12)}…` : ""}
 			</div>
+			{job.status === "done" && p.mediaRetryResult === "unchanged" && <p className="notice warn small">ZIP sebelumnya tetap tersedia. Percobaan ini belum menghasilkan arsip yang lebih lengkap.</p>}
 			{(limited > 0 || partial > 0 || failedThreadLists > 0 || skippedMedia > 0) && (
 				<p className="notice warn small" data-testid="export-history-limits">
 					{[limited > 0 && `${num(limited)} channel mencapai batas 1.000 pesan`, partial > 0 && `${num(partial)} riwayat parsial`,
@@ -262,7 +278,7 @@ function JobCard({ job, onChange }: { job: ExportJob; onChange: () => void }) {
 export function ExportPage({ status }: { status: Status | null }) {
 	const defaultDays = status?.exportDefaults?.days ?? 7;
 	const [jobs, setJobs] = useState<ExportJob[]>([]);
-	const [scope, setScope] = useState<"latest" | "recent" | "range" | "all">("recent");
+	const [scope, setScope] = useState<"latest" | "recent" | "range" | "all">("latest");
 	const [customDays, setDays] = useState<string | null>(null);
 	const daysInput = customDays ?? String(defaultDays);
 	const days = Number(daysInput);
@@ -449,7 +465,7 @@ export function ExportPage({ status }: { status: Status | null }) {
 		: !includeDms && servers === "none" ? "Pilih DM atau server untuk di-export."
 		: null;
 	const rangeLabel = scope === "recent" ? recentLabel
-		: scope === "latest" ? "Maksimal 50 pesan per percakapan"
+		: scope === "latest" ? "50 pesan terbaru per percakapan"
 		: scope === "range" && !inputIssue ? `${from ? dateLabel.format(new Date(`${from}T00:00:00`)) : "Awal riwayat"} – ${to ? dateLabel.format(new Date(`${to}T00:00:00`)) : "Sekarang"}`
 		: SCOPES.find((item) => item.id === scope)?.name;
 	const sourceLabel = [

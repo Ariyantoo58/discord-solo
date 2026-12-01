@@ -1,10 +1,11 @@
 // Run against Fake Discord and a dedicated Postgres database. BROWSER_EXECUTABLE_PATH can point to a local Chrome.
 import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import yauzl from "yauzl";
 import { startFakeDiscord } from "../fake-discord/index.mjs";
-import { appEnv, freshDatabase, ROOT, waitFor } from "./lib.mjs";
+import { appEnv, freshDatabase, ROOT, sleep, waitFor } from "./lib.mjs";
 
 const OWNER = { username: "export-owner", password: "local-export-test-owner-password" };
 const root = fs.mkdtempSync(path.join(ROOT, "runtime", "export-history-e2e-"));
@@ -80,6 +81,19 @@ try {
     return row.count === summary.dmPanel.length;
   }, { label: "Direct Messages stored after READY" });
 
+  const listMessages = fake.world.listMessages;
+  const latestDm = summary.ids.dmLong;
+  const expectedLatestDm = listMessages.call(fake.world, fake.world.channels.get(latestDm), { limit: 50 });
+  fake.world.listMessages = function (channel, query = {}) {
+    if (channel.id === latestDm && !query.before && !query.after && !query.around) {
+      return listMessages.call(this, channel, { ...query, limit: 10 });
+    }
+    if (channel.id === latestDm && String(query.before) === expectedLatestDm[9].id) {
+      return [expectedLatestDm[9], ...listMessages.call(this, channel, { ...query, limit: Number(query.limit) - 1 })];
+    }
+    return listMessages.call(this, channel, query);
+  };
+
   const firstBatchRequestIndex = fake.control.requests().length;
   const firstBatches = await json("/export", "POST", { includeMedia: false });
   assert.equal(firstBatches.options.scope, "latest");
@@ -87,19 +101,27 @@ try {
     const job = await json(`/export/${firstBatches.id}`);
     return ["done", "failed"].includes(job.status) ? job : null;
   }, { label: "default first-batch export" });
+  fake.world.listMessages = listMessages;
   assert.equal(firstBatchJob.status, "done", JSON.stringify(firstBatchJob.progress));
   const firstBatchArchive = Buffer.from(await (await request(`/export/${firstBatches.id}/download`)).arrayBuffer());
-  const firstBatchLines = (await readZip(firstBatchArchive, `json/messages/${summary.ids.dmLong}.jsonl`)).trim().split("\n");
-  assert.equal(firstBatchLines.length, 50);
+  const firstBatchIds = (await readZip(firstBatchArchive, `json/messages/${latestDm}.jsonl`)).trim().split("\n").map((line) => JSON.parse(line).id);
+  assert.deepEqual(firstBatchIds, expectedLatestDm.map(({ id }) => id).reverse());
+  const shortDm = summary.dmPanel.map((id) => ({ id, messages: fake.world.listMessages(fake.world.channels.get(id), { limit: 50 }) }))
+    .find(({ messages }) => messages.length > 0 && messages.length < 50);
+  assert.ok(shortDm);
+  const shortDmIds = (await readZip(firstBatchArchive, `json/messages/${shortDm.id}.jsonl`)).trim().split("\n").map((line) => JSON.parse(line).id);
+  assert.deepEqual(shortDmIds, shortDm.messages.map(({ id }) => id).reverse());
   const firstBatchRequests = fake.control.requests().slice(firstBatchRequestIndex).filter((row) => row.kind === "api" && row.path.endsWith("/messages"));
-  assert.equal(firstBatchRequests.filter(({ path }) => path.endsWith(`/${summary.ids.dmLong}/messages`)).length, 1);
-  assert.ok(firstBatchRequests.every(({ query }) => !query.before && !query.after));
-  const dmReads = firstBatchRequests.filter(({ path }) => summary.dmPanel.includes(path.split("/").at(-2)));
+  const latestReads = firstBatchRequests.filter(({ path }) => path.endsWith(`/${latestDm}/messages`));
+  assert.deepEqual(latestReads.map(({ query }) => [query.limit, query.before]),
+    [["50", undefined], ["40", expectedLatestDm[9].id], ["1", expectedLatestDm[48].id]]);
+  assert.ok(firstBatchRequests.every(({ query }) => !query.after));
+  const dmReads = firstBatchRequests.filter(({ path, query }) => !query.before && summary.dmPanel.includes(path.split("/").at(-2)));
   assert.ok(dmReads.length >= 3);
   const roomGaps = dmReads.slice(1).map(({ ts }, index) => ts - dmReads[index].ts);
   assert.ok(roomGaps.every((gap) => gap >= conversationDelay.min), `DM gaps: ${roomGaps.join(", ")} ms`);
   assert.ok(new Set(roomGaps).size > 1);
-  console.log("PASS default export captures one initial browser batch per DM with a 50-message cap and waits between DMs");
+  console.log("PASS default export completes the newest 50 after a 10-message browser response and waits between DMs");
 
   const otherGuildChannel = summary.channels.find((channel) => channel.guildId && channel.guildId !== summary.ids.guildSmall &&
     channel.kind === "guild" && channel.type === 0 && channel.accessible && channel.messageCount);
@@ -288,7 +310,7 @@ try {
   let checkpointForPost;
   const latestPost = [];
   assert.equal(await app.exporter.history.collect({
-    ...archivedPost, floor: "0", firstBatchOnly: true,
+    ...archivedPost, floor: "0", messageLimit: 50,
     onBatch(batch, oldest) {
       latestPost.push(...batch.map(({ id }) => id));
       checkpointForPost = oldest;
@@ -402,6 +424,7 @@ try {
     await args.onBatch(batch, oldest);
     if (args.channelId === dm && ++batches === 2) await json(`/export/${app.exporter.current.id}/cancel`, "POST");
   } });
+  const rangeRequestIndex = fake.control.requests().length;
   const started = await json("/export", "POST", { scope: "range", from, to, includeMedia: false, confirm: true });
   await waitFor(async () => (await json(`/export/${started.id}`)).status === "cancelled", { label: "cancel after two DM batches" });
   const { rows: [cursor] } = await app.q("SELECT oldest_seen_id::text AS id FROM export_cursor WHERE job_id = $1 AND channel_id = $2", [started.id, dm]);
@@ -424,7 +447,7 @@ try {
   const expected = messages.filter(({ id }) => asDate(id) >= from && asDate(id) <= to).reverse().map(({ id }) => id);
   assert.deepEqual(lines, expected);
   assert.match(await readZip(zip, "index.html"), /<html/i);
-  const reads = fake.control.requests().filter((record) => record.path.endsWith(`/channels/${dm}/messages`));
+  const reads = fake.control.requests().slice(rangeRequestIndex).filter((record) => record.path.endsWith(`/channels/${dm}/messages`));
   assert.ok(reads.some(({ query }) => query.before));
   assert.ok(reads.every(({ query }) => !query.after && !query.around && query.limit === "50"));
   console.log(`PASS Discord Web channel and thread navigation, DM scroll, deleted checkpoint, restart, and ZIP (${lines.length} messages)`);
@@ -462,6 +485,108 @@ try {
   const finalArchive = JSON.parse(await readZip(finalDownload, "json/export.json"));
   assert.equal(finalArchive.partial, false);
   console.log("PASS stalled history produces a partial ZIP, and resume keeps it available until replacement");
+
+  const { mediaAbsPath, mediaUrlKey, queueMedia } = await import("../../src/media/media.js");
+  const { snowflakeFromTime, upsertMessages } = await import("../../src/store/discord-store.js");
+  const mediaId = randomUUID();
+  const held = new Map();
+  const hits = new Map();
+  const initialCdnHandler = fake.world.cdn.handle;
+  let recovering = false;
+  const send = (res, name, status = 200) => {
+    res.writeHead(status, { "content-type": "text/plain" });
+    res.end(`qa fixture ${name}`);
+  };
+  fake.world.cdn.handle = (req, res, url) => {
+    if (!url.pathname.startsWith("/external/export-media-qa/")) return initialCdnHandler(req, res, url);
+    const name = path.basename(url.pathname, ".txt");
+    hits.set(name, (hits.get(name) || 0) + 1);
+    if (name === "slow" || (name === "recover-a" && recovering)) held.set(name, res);
+    else if (name === "fast" || (name === "recover-b" && recovering)) send(res, name);
+    else send(res, name, name === "permanent" ? 404 : 503);
+    return true;
+  };
+  const names = ["slow", "fast", "recover-a", "recover-b", "persistent", "cached", "permanent", "oversize", "blocked"];
+  const attachments = names.map((name, index) => ({ id: String(600000000 + index), filename: `${name}.txt`,
+    size: name === "oversize" ? 10_000_000 : 32,
+    url: `${name === "blocked" ? "https://example.invalid" : fake.origin}/external/export-media-qa/${name}.txt` }));
+  const [message] = expectedLatestDm;
+  const fixture = { ...fake.world.serializeMessage(message), id: snowflakeFromTime(Date.now()), attachments };
+  await upsertMessages([fixture], "realtime");
+  await queueMedia(attachments.map((a) => ({ ...a, kind: "attachment", declared_size: a.size })));
+  await app.q("INSERT INTO export_job (id,status,phase,options) VALUES ($1,'queued','media',$2)",
+    [mediaId, { scope: "latest", includeMedia: true }]);
+  await app.q(`INSERT INTO export_cursor (job_id,channel_id,ord,state,fetched,message_ids)
+    VALUES ($1,$2,1,'done',1,$3)`, [mediaId, latestDm, [fixture.id]]);
+  const dashboard = await app.session.browser.getPage("media-qa-dashboard");
+  const cookieSeparator = headers.Cookie.indexOf("=");
+  await dashboard.context().addCookies([{ name: headers.Cookie.slice(0, cookieSeparator), value: headers.Cookie.slice(cookieSeparator + 1), url: base }]);
+  await dashboard.goto(`${base}/#/export`);
+  const card = dashboard.locator(`[data-testid="export-job"][data-id="${mediaId}"]`);
+  app.exporter.kick();
+  await waitFor(() => held.has("slow") && hits.has("fast"), { label: "slow and fast CDN responses" });
+  const slowStarted = Date.now();
+  await card.getByTestId("export-media-counts").filter({ hasText: /Media [1-9][\d.]* selesai, [1-9][\d.]* tersisa/ }).waitFor({ timeout: 5000 });
+  const lag = Date.now() - slowStarted;
+  await dashboard.reload();
+  await card.getByTestId("export-media-counts").filter({ hasText: /[1-9][\d.]* tersisa/ }).waitFor({ timeout: 5000 });
+  await sleep(Math.max(0, 10_250 - (Date.now() - slowStarted)));
+  send(held.get("slow"), "slow");
+  const prior = await waitFor(async () => {
+    const job = await json(`/export/${mediaId}`);
+    return job.status === "done" && job;
+  }, { label: "media fixture ZIP" });
+  assert.ok(prior.canRetryMedia);
+  assert.equal(prior.progress.media.pending, 0);
+  assert.ok(prior.progress.timings.media.durationMs >= 10_000);
+  assert.ok(prior.progress.timings.build.finishedAt);
+  const download = async () => Buffer.from(await (await request(`/export/${mediaId}/download`)).arrayBuffer());
+  const oldZip = await download();
+  assert.equal(createHash("sha256").update(oldZip).digest("hex"), prior.zip_sha256);
+
+  const cachedBytes = Buffer.from("qa cache recovered outside of the export");
+  const cacheHash = createHash("sha256").update(cachedBytes).digest("hex");
+  const cacheFile = mediaAbsPath(cacheHash, "txt");
+  fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+  fs.writeFileSync(cacheFile, cachedBytes);
+  await app.q("UPDATE media SET status='done', sha256=$1, ext='txt', error=NULL WHERE url_key=$2",
+    [cacheHash, mediaUrlKey(attachments.find((a) => a.filename === "cached.txt").url)]);
+  const postResume = (mode) => fetch(`${base}/api/export/${mediaId}/resume`, { method: "POST", headers, body: JSON.stringify({ mode }) });
+  assert.equal((await postResume("bogus")).status, 400);
+  recovering = true;
+  const retryStart = fake.control.requests().length;
+  await card.getByTestId("export-retry-media").click();
+  await waitFor(() => held.has("recover-a"), { label: "media-only retry" });
+  assert.equal((await postResume("media")).status, 409);
+  assert.deepEqual(await download(), oldZip);
+  send(held.get("recover-a"), "recover-a");
+  const improved = await waitFor(async () => {
+    const job = await json(`/export/${mediaId}`);
+    return job.status === "done" && job.zip_sha256 !== prior.zip_sha256 && job;
+  }, { label: "improved ZIP" });
+  const improvedZip = await download();
+  assert.equal(createHash("sha256").update(improvedZip).digest("hex"), improved.zip_sha256);
+  assert.equal(improved.progress.counts.mediaSkipped, prior.progress.counts.mediaSkipped - 3);
+  const previousMessage = JSON.parse(await readZip(oldZip, `json/messages/${latestDm}.jsonl`));
+  const recoveredMessage = JSON.parse(await readZip(improvedZip, `json/messages/${latestDm}.jsonl`));
+  assert.equal(recoveredMessage.id, previousMessage.id);
+  assert.equal(Object.keys(recoveredMessage._media).length, Object.keys(previousMessage._media).length + 3);
+  assert.equal(hits.get("cached"), 1);
+  assert.equal(hits.get("permanent"), 1);
+  assert.equal(hits.get("oversize") || 0, 0);
+  assert.equal(hits.get("blocked") || 0, 0);
+  assert.equal(hits.get("recover-a"), 2);
+  assert.equal(hits.get("recover-b"), 2);
+  assert.equal((await json(`/export/${mediaId}/resume`, "POST", { mode: "media" })).ok, true);
+  const exhausted = await waitFor(async () => {
+    const job = await json(`/export/${mediaId}`);
+    return job.status === "done" && job.progress.mediaRetryResult === "unchanged" && job;
+  }, { label: "attempt limit reached without replacing ZIP" });
+  assert.equal(hits.get("persistent"), 3);
+  assert.equal(exhausted.canRetryMedia, false);
+  assert.deepEqual(await download(), improvedZip);
+  assert.ok(fake.control.requests().slice(retryStart).every(({ kind, path: route }) => kind !== "api" || !/\/messages$|\/threads/.test(route)));
+  console.log(`PASS dashboard media counts updated after ${lag} ms during a >10 s CDN response, media-only retry preserved IDs and ZIP, and attempts capped at 3`);
 } finally {
   await app?.close();
   await fake?.close();

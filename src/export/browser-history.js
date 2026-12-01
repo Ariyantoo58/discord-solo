@@ -30,12 +30,17 @@ export class BrowserExportHistory {
 
   async collect(options) {
     if (options.checkpoint && BigInt(options.checkpoint) <= BigInt(options.floor)) return "done";
+    if (options.messageLimit && options.checkpoint) return readApiHistory(this.reader, options);
     const result = await this._collectInBrowser(options);
-    if (result === THREAD_API_FALLBACK) return readThreadHistory(this.reader, options);
+    if (result === THREAD_API_FALLBACK) {
+      historyLog.info("reading thread through the API", { channelId: options.channelId });
+      return readApiHistory(this.reader, options);
+    }
+    if (typeof result === "object") return readApiHistory(this.reader, { ...options, ...result });
     return result;
   }
 
-  async _collectInBrowser({ channelId, channelName, guildId, guildName, categoryId, forumParentId, isThread, messageRequest, checkpoint, floor, signal, onBatch, firstBatchOnly = false, scrollAttempts = 4 }) {
+  async _collectInBrowser({ channelId, channelName, guildId, guildName, categoryId, forumParentId, isThread, messageRequest, checkpoint, floor, signal, onBatch, messageLimit, scrollAttempts = 4 }) {
     const thread = Boolean(isThread || forumParentId);
     if (thread && !guildId) throw new ReaderError("history_no_progress", { detail: "thread_guild_missing" });
     const page = await this.browser.getPage("export-history").catch(() => {
@@ -110,12 +115,17 @@ export class BrowserExportHistory {
         }
         const messages = messagesOf(response, channelId);
         batchSize = messages.length;
-        const oldest = oldestMessageId(messages);
-        if (firstBatchOnly) {
-          await onBatch(messages, oldest);
+        if (messageLimit) {
           keepTab = true;
-          return "done";
+          // Opening at the unread marker can return a page around an old message.
+          if (response.around) return { checkpoint: null };
+          const newest = newestMessages(messages, messageLimit);
+          const oldest = newest.at(-1)?.id ?? null;
+          const enough = await onBatch(newest, oldest) === false || newest.length >= messageLimit;
+          if (enough || !oldest || (forumParentId && oldest === channelId)) return "done";
+          return { checkpoint: oldest, messageLimit: messageLimit - newest.length };
         }
+        const oldest = oldestMessageId(messages);
         if (!oldest) {
           if (before && response.before !== before) throw new ReaderError("history_invalid_response");
           break;
@@ -347,17 +357,32 @@ function oldestMessageId(messages) {
   return messages.length ? messages.reduce((id, message) => BigInt(message.id) < BigInt(id) ? message.id : id, messages[0].id) : null;
 }
 
-async function readThreadHistory(reader, { channelId, forumParentId, checkpoint, floor, signal, onBatch, firstBatchOnly }) {
-  historyLog.info("reading thread through the API", { channelId });
-  let before = firstBatchOnly ? null : checkpoint;
+function newestMessages(messages, limit) {
+  return [...new Map(messages.map((message) => [message.id, message])).values()]
+    .sort((a, b) => BigInt(a.id) > BigInt(b.id) ? -1 : 1).slice(0, limit);
+}
+
+async function readApiHistory(reader, { channelId, forumParentId, checkpoint, floor, signal, onBatch, messageLimit }) {
+  let before = checkpoint;
+  let remaining = messageLimit;
   for (;;) {
-    const response = await reader.get(`/channels/${channelId}/messages`, { limit: 50, before }, { signal, budget: "export" });
+    const response = await reader.get(`/channels/${channelId}/messages`, { limit: remaining ?? 50, before }, { signal, budget: "export" });
     if (inaccessible(response)) return "no_access";
-    const messages = messagesOf(response, channelId);
-    const oldest = oldestMessageId(messages);
-    if (before && oldest && BigInt(oldest) >= BigInt(before)) throw new ReaderError("history_no_progress");
-    if (oldest || firstBatchOnly) await onBatch(messages, oldest);
-    if (firstBatchOnly || !oldest || BigInt(oldest) <= BigInt(floor) || (forumParentId && oldest === channelId)) return "done";
+    const page = messagesOf(response, channelId);
+    // A non-empty page must advance the cursor, even if the response repeats a message at the boundary.
+    const messages = before ? page.filter(({ id }) => BigInt(id) < BigInt(before)) : page;
+    if (!messages.length) {
+      if (page.length) throw new ReaderError("history_no_progress");
+      return "done";
+    }
+    const selected = remaining ? newestMessages(messages, remaining) : messages;
+    const oldest = oldestMessageId(selected);
+    if (await onBatch(selected, oldest) === false) return "done";
+    if (remaining) {
+      remaining -= selected.length;
+      if (!remaining) return "done";
+    }
+    if (BigInt(oldest) <= BigInt(floor) || (forumParentId && oldest === channelId)) return "done";
     before = oldest;
   }
 }
@@ -408,6 +433,7 @@ class HistoryResponses {
         if (historyRequest) {
           const limit = Number(url.searchParams.get("limit") ?? 50);
           response.before = url.searchParams.get("before");
+          response.around = url.searchParams.get("around");
           response.shortHistoryPage = response.status === 200 && Number.isInteger(limit) && limit > 0 && limit <= 100 &&
             !url.searchParams.has("around") && !url.searchParams.has("after") && Array.isArray(response.data) && response.data.length < limit;
         }

@@ -431,7 +431,7 @@ export function buildApi({ session, monitor, ingest, exporter, catcher, hub, sto
     asyncRoute(async (req, res) => {
       if (!UUID.test(req.params.id)) throw new HttpError(400, "invalid_id");
       try {
-        res.json({ ok: await exporter.resume(req.params.id) });
+        res.json({ ok: await exporter.resume(req.params.id, req.body?.mode) });
       } catch (error) {
         throw exportError(error);
       }

@@ -212,7 +212,7 @@ describe("R2: READY structure", () => {
 });
 
 describe("R2: an honest export estimate", () => {
-  it("includes browser opening for the latest batch and pagination for a seven-day DM export", async () => {
+  it("estimates supplemental reads for 50 messages and browser pagination for a seven-day DM export", async () => {
     const messages = Array.from({ length: 60 }, () => asGateway(fake, fake.world.createMessage({ channelId: ids.dmB, content: "DM estimate fixture" })));
     await upsertMessages(messages, "realtime");
     await bumpChannelLastMessage(ids.dmB, messages.at(-1).id);
@@ -220,7 +220,9 @@ describe("R2: an honest export estimate", () => {
     const latest = await h.http("/export/estimate", { method: "POST", body: { scope: "latest", includeMedia: false } });
     expect(latest.status).toBe(200);
     expect(latest.json.messageLimit).toBe(50);
-    expect(latest.json.calls.likely).toBe(latest.json.channels);
+    expect(latest.json.calls.min).toBe(latest.json.channels);
+    expect(latest.json.calls.likely).toBeGreaterThan(latest.json.calls.min);
+    expect(latest.json.calls.likely).toBeLessThanOrEqual(latest.json.channels * 2);
     expect(latest.json.duration.basis).toBe("estimated");
     const latestReadMs = readDurationMs(latest.json.calls.likely, latest.json.caps);
     expect(latest.json.duration.likelyMs - latestReadMs).toBeGreaterThan(0);
@@ -244,7 +246,8 @@ describe("R2: an honest export estimate", () => {
       paceMs: 20,
     });
     expect(estimate.threadParents).toBeGreaterThan(0);
-    expect(estimate.calls.threadListings).toBeGreaterThanOrEqual(estimate.threadParents * 2);
+    expect(estimate.calls.min - estimate.channels).toBeLessThan(estimate.threadParents * 2);
+    expect(estimate.calls.threadListings).toBeGreaterThanOrEqual(estimate.calls.min - estimate.channels);
     expect(estimate.calls.likely).toBeGreaterThan(20);
     expect(estimate.duration.basis).toBe("minimum");
     expect(estimate.duration.minMs).toBe(readDurationMs(estimate.calls.min, estimate.caps));

@@ -171,8 +171,9 @@ export interface ExportEstimate {
 	messages?: { known: number; likely: number };
 	unknownChannels?: number;
 	calls?: { min: number; likely: number; threadListings: number; mediaRefresh: number };
-	media?: { known: number; likely: number };
-	duration?: { minMs: number; likelyMs: number; basis?: "estimated" | "minimum" };
+	media?: { known: number; likely: number; cached?: number; pending?: number; skipped?: number;
+		knownDownloadBytes?: number; unknownDownloadSizes?: number; lowerBound?: boolean };
+	duration?: { minMs: number; likelyMs: number; basis?: "estimated" | "minimum"; mediaMs?: number; buildMs?: number };
 	caps?: { perHour: number; perDay: number; paceMs: number };
 	observationHours?: number;
 }
@@ -223,6 +224,7 @@ export interface ExportJob {
 	id: string;
 	status: "queued" | "running" | "done" | "failed" | "cancelled";
 	phase: string | null;
+	canRetryMedia?: boolean;
 	options: {
 		scope?: "latest" | "recent" | "range" | "all";
 		days?: number;
@@ -247,8 +249,10 @@ export interface ExportJob {
 		threadParentsDone?: number;
 		threadDiscovery?: { done: number; noAccess: number; failed: number };
 		messages?: number;
-		current?: { channelId: string; name?: string; fetched?: number; step?: string };
-		media?: { done: number; failed: number; tooLarge: number; blocked: number };
+		current?: { channelId: string; name?: string; fetched?: number; step?: string; pages?: number };
+		media?: { done: number; pending?: number; failed: number; tooLarge: number; blocked: number };
+		mediaRetry?: boolean;
+		mediaRetryResult?: "updated" | "unchanged";
 		build?: { chunksDone: number; chunksTotal: number };
 		error?: string | null;
 		flag?: { kind: string | null; status: number | null; discordCode: number | null };

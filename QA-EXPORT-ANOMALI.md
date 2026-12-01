@@ -61,3 +61,47 @@ Lima temuan berikut direproduksi dengan job dan ZIP sintetis, memakai database P
 **Hasil yang diharapkan.** Batas awal dan akhir untuk ekspor relatif ditetapkan pada waktu yang sama. ZIP mencatat kedua batas waktu yang benar-benar dipakai.
 
 **Hasil pengujian.** Pada ZIP simulasi, pesan yang muncul setelah job dibuat ikut masuk. Metadata ekspor hanya menyimpan batas awal dan `to=null`. Solo menghitung `from` ketika job dibuat dan mengisi `historyUntil` saat tahap **Mengambil pesan** dimulai. Pada akun asli, jarak dari pembuatan job ke batas akhir efektif adalah 1 jam 42 menit 42 detik. Saat dicek, ada 198 pesan dalam database yang berada di antara kedua waktu itu pada percakapan job. [Perhitungan tanggal awal](src/export/runner.js#L44-L55) · [Penetapan batas akhir](src/export/runner.js#L277-L281) · [Metadata ZIP](src/export/build.js#L249-L259)
+
+## Audit mode 50 pesan terakhir pada 1 Desember 2026
+
+Job `172ccd48` berjalan pukul 07.46.25–09.10.10 WIB. SHA-256, isi JSONL, dan jumlah file di ZIP cocok dengan metadata. Arsip berisi 3.224 pesan dari 317 percakapan. Sebanyak 44 percakapan berisi tepat 50 pesan dan 33 tidak berisi pesan. Satu percakapan yang ditolak aksesnya dikeluarkan. Tahap media memakan waktu sekitar 23 menit dan menghasilkan 2.032 file unik di ZIP.
+
+### Perkiraan unduhan mode 50 pesan mengabaikan media yang sudah diketahui
+
+Dashboard memperkirakan 138 unduhan. Saat tahap media baru berjalan, 1.387 referensi masih menunggu diproses dari total 2.067 referensi, termasuk yang sudah tersedia atau melewati batas ukuran. Perkiraan ulang setelah job selesai masih melaporkan `media.known=0`. Mode `latest` menghitung estimasi media dengan mengalikan perkiraan pesan dengan 5 persen. Perkiraan durasi juga hanya memasukkan pembacaan Discord, waktu membuka percakapan, dan jeda antarpembacaan.
+
+Pada PostgreSQL terpisah, satu DM sintetis dengan delapan lampiran menghasilkan delapan referensi pada antrean. `estimateExport()` tetap mengembalikan `media.known=0` dan `media.likely=0`. Estimasi seharusnya memasukkan media yang sudah diketahui dalam cakupan dan menunjukkan ketidakpastian untuk media yang belum diketahui. [Perkiraan media dan durasi](src/export/harvest.js#L260-L310)
+
+### Penghitung media tertinggal saat satu kelompok unduhan masih berjalan
+
+Pukul 09.03.58 WIB, progres yang ditampilkan dashboard masih mencatat 1.771 unduhan selesai. Antrean di PostgreSQL sudah mencatat 1.902, selisih 131 file. Penghitung diperbarui setelah satu kelompok yang berisi hingga 200 file selesai, sehingga satu file lambat bisa menahan pembaruan selama beberapa menit. [Pembaruan progres media](src/export/harvest.js#L690-L722)
+
+### ZIP parsial karena media saja belum bisa dilanjutkan
+
+Sembilan media gagal pada job ini. Tujuh berasal dari pratinjau embed dengan HTTP 400 atau 404 dan dua lampiran gagal karena gangguan jaringan. Kedua lampiran masih dalam masa berlaku tautannya saat gagal dan masing-masing tercatat satu percobaan. Delapan file lain melewati batas ukuran.
+
+Pada job sintetis yang berakhir dengan ZIP parsial dan satu lampiran berstatus `failed` karena `network`, `resume()` mengembalikan `false`. Status lampiran dan jumlah percobaan tetap sama. Jalur **Lanjutkan** untuk ZIP selesai saat ini memeriksa kegagalan riwayat dan daftar thread. [Pemilihan tahap resume](src/export/runner.js#L196-L224) · [Tombol Lanjutkan](web/src/pages/Export.tsx#L145-L150)
+
+### Selisih arsip dengan cache pesan perlu verifikasi lebih lanjut
+
+Dalam lima percakapan, ada tujuh pesan yang sudah tercatat di database sebelum job dimulai dan tidak masuk ZIP. Enam berada di antara ID tertua dan terbaru yang diarsipkan. Satu lebih tua dari pesan tertua yang diarsipkan pada thread yang berisi tiga pesan. Cache lokal belum mencatat penghapusan untuk ketujuh pesan tersebut. Ketersediaannya saat Discord merespons pembacaan export belum terverifikasi, sehingga selisih ini belum cukup untuk menyimpulkan ada pesan yang terlewat karena bug.
+
+Audit ulang terhadap ID beku dan checkpoint job menemukan 12 selisih tambahan dengan tanda penghapusan di cache. Tabel berikut mencatat tujuh selisih tanpa tanda tersebut. Waktu pesan memakai WIB dan tahun 2026. Tabel menampilkan empat digit akhir ID. [ID lengkap di catatan audit lokal](runtime/qa-ari-2026-12-01/export-cache-audit-ids.md)
+
+| ID percakapan | ID pesan | Waktu pesan | Pesan dalam ZIP | Checkpoint tertua | Posisi terhadap arsip |
+| --- | --- | --- | ---: | --- | --- |
+| `?2016` | `?1002` | 30 Nov 11.42.14 | 50 | `?3066` | Di dalam batas |
+| `?2016` | `?2315` | 30 Nov 15.29.32 | 50 | `?3066` | Di dalam batas |
+| `?9504` | `?6144` | 30 Nov 21.23.19 | 50 | `?4759` | Di dalam batas |
+| `?7312` | `?5981` | 25 Nov 02.23.07 | 6 | `?4035` | Di dalam batas |
+| `?7312` | `?1750` | 28 Nov 11.59.39 | 6 | `?4035` | Di dalam batas |
+| `?3231` | `?6270` | 30 Nov 20.49.55 | 50 | `?9838` | Di dalam batas |
+| `?4799` | `?4799` | 26 Okt 05.25.21 | 3 | `?6768` | Di bawah batas, ID sama dengan ID thread |
+
+## QA perbaikan estimasi dan pemulihan media
+
+- Fixture dengan 1.002 pesan menguji batas 50 pesan terbaru, batas 1.000 pesan channel teks server, dan rentang satu tanggal. Delapan lampiran unik berukuran total 960 B masuk estimasi sekali meski salah satu URL dirujuk ulang. Setelah kedelapan referensi tersedia di cache, kebutuhan unduh turun menjadi nol. Media terlalu besar dan media yang diblokir tercatat sebagai dilewati. [Uji cakupan estimasi](test/integration/export-pipeline.test.js)
+- Pemeriksaan baca-saja terhadap cache akun asli setelah job selesai menghasilkan 2.097 referensi. Sebanyak 2.031 tersedia di cache, 51 masuk perkiraan unduhan dan 15 dilewati. Ukuran terukur untuk unduhan sekitar 281,5 MiB dan 16 ukuran belum diketahui. Pemeriksaan memakai cache setelah unduhan job sebelumnya selesai, dengan cakupan percakapan dan isi cache yang bisa berubah.
+- Dashboard menampilkan unduhan yang selesai dalam 1,94 detik ketika respons CDN lain ditahan lebih dari 10 detik. Setelah halaman dimuat ulang, penghitung kembali membaca status tersimpan. Satu percobaan ulang menambahkan dua unduhan dan satu file yang sudah pulih dari cache. SHA-256 dan ID pesan cocok dengan hasil job dan ZIP sebelumnya masih bisa diunduh selama proses. [Uji browser dan CDN](test/e2e/export-history.e2e.mjs)
+- Di Discord simulasi, respons awal 10 pesan dan halaman lanjutan yang mengulang ID batas tetap menghasilkan 50 ID terbaru yang unik. DM yang lebih pendek tetap lengkap. Resume sesudah pesan yang menjadi checkpoint dihapus juga menghasilkan ID sesuai rentang. Tujuh selisih dari akun asli masih belum terverifikasi karena respons Discord pada saat job tersebut tidak dicatat. [Uji browser dan checkpoint](test/e2e/export-history.e2e.mjs)
+- Seluruh 156 uji backend, 17 skenario browser riwayat dan media, serta 33 skenario regresi browser lulus. Instalasi lokal dimuat ulang pukul 10.01 WIB setelah antrean kosong. Migrasi 009 diterapkan, Chrome terlihat di desktop, Discord tersambung kembali, dan ZIP lama masih tersedia serta memenuhi syarat untuk percobaan ulang media.

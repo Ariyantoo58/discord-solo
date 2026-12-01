@@ -502,8 +502,7 @@ async function main() {
     const longLines = fs.readFileSync(path.join(outDir, `json/messages/${ids.chLong}.jsonl`), "utf8").trim().split("\n");
     const unique = new Set(longLines.map((l) => JSON.parse(l).id));
     if (longLines.length !== limit || unique.size !== limit) throw new Error(`long channel ${longLines.length} lines / ${unique.size} unique`);
-    const noAccess = byId.get(ids.chNoAccess);
-    if (noAccess && noAccess.status !== "no_access") throw new Error(`no-access channel status ${noAccess.status}`);
+    if (byId.has(ids.chNoAccess)) throw new Error("no-access channel appeared in the archive");
     return `${checked} channels checked, #long-history capped at ${limit}, ${manifest.counts.messages} messages, ${manifest.counts.media} media`;
   });
 

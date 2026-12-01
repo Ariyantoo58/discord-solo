@@ -66,8 +66,10 @@ other posts pass is given up after 5 gateway errors). Set both caps to 0 to swit
 
 ## Export and read limits (account safety)
 "Export semua" exports everything behind one confirm that shows the estimate (reads, files, duration). The dashboard
-preselects the last seven days of DMs. “Pesan terbaru” captures the first batch, with up to 50 messages per conversation.
-Unscoped API requests use that first-batch mode. Server exports in that mode use known channels and threads.
+defaults to “50 pesan terakhir” for DMs. Solo reads the newest 50 messages per conversation or all available messages in a shorter conversation.
+If Discord Web loads a smaller initial batch, Solo reads the remaining messages through the shared reader.
+The recent history option preselects seven days and can take longer as Solo loads older messages. Unscoped API requests
+use the latest 50 messages. Server exports in that mode use known channels and threads.
 Server exports include text, announcement, forum, and media channels and their threads.
 Full history / all servers / more than 90 days need an explicit confirm.
 Message requests and spam requests are only exported with the opt-in. Discord reads (export + the live monitor's
