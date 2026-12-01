@@ -12,7 +12,10 @@ if (source === "--install") {
 } else if (args.includes("auth") && args.includes("status")) {
   console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", email: "fixture@example.test" }));
 } else {
-  const get = (flag) => args[args.indexOf(flag) + 1];
+  const get = (flag) => {
+    const index = args.indexOf(flag);
+    return index === -1 ? undefined : args[index + 1];
+  };
   const schema = JSON.parse(get("--json-schema"));
   const system = await readFile(get("--system-prompt-file"), "utf8");
   let user = "";
@@ -20,7 +23,9 @@ if (source === "--install") {
   for await (const chunk of process.stdin) user += chunk;
   const { status, response } = await callAiStub(source, {
     messages: [{ role: "system", content: system }, { role: "user", content: user }],
-    response_format: { type: "json_schema", json_schema: { name: schema.properties?.match ? "custom_filter" : "lead_filter", schema } },
+    reasoning_effort: get("--effort"),
+    model: get("--model"),
+    response_format: { type: "json_schema", json_schema: { name: schema.properties?.match ? "custom_filter" : "lead_filter", schema, strict: true } },
   });
   if (!response.success) {
     console.log(JSON.stringify({ is_error: true, errors: [`AI fixture returned HTTP ${status}`] }));

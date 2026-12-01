@@ -98,6 +98,14 @@ In **Akun Claude**, sign in with a Claude account. In **Pengaturan → Layanan A
 and Filter AI. Messages wait in the queue when the selected account is signed out. Run `node scripts/ai-canary.js
 --custom` with Solo's database and data directory to send one synthetic test message.
 
+Solo runs the CLI on the host, and Anthropic processes the text and context of messages assigned to Leads or Filter
+AI. Use those features on conversations approved for that processing. The CLI runs without built-in tools, MCP
+connectors, or local session history for judgments. Limit filesystem permissions on `$DATA_DIR/claude-cli` to the
+Solo service account and trusted administrators, especially when the workspace grants access to other users.
+
+The Claude account flow is for the local Solo owner. A customer-facing deployment needs authentication and terms
+that cover Claude integration in a product. [Anthropic deployment and authentication terms](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use)
+
 ## Run (dev, host)
 ```
 docker compose up -d db

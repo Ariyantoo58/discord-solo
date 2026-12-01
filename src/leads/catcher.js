@@ -43,7 +43,8 @@ export const GATEWAY_ERRORS = new Set(["timeout", "http_5xx", "transport", "rate
 // is given up ("Gagal") so it cannot keep the breaker shut for every other post.
 const POST_SUSPECT_ERRORS = new Set(["timeout", "http_5xx"]);
 const MAX_GATEWAY_ERRORS_PER_LEAD = 5;
-const LEADS_SINCE_GRACE_MS = 60_000;
+
+const messageTime = (m) => Date.parse(snowflakeTime(String(m.id)) || m.timestamp || "");
 
 const LEAD_COLUMNS = `id, message_id::text, channel_id::text, guild_id::text, author_id::text, source, posted_at, url,
   server_name, channel_name, thread_title, author_is_bot, body, state, verdict, tier, reason, rev_share, non_dev,
@@ -237,10 +238,7 @@ export class Catcher {
     if (selfId && String(m.author?.id) === String(selfId)) return; // our own posts are never leads
     if (!isContentMessageType(m.type)) return;
     // B4: only posts made after leads were turned on for this channel (a backfill of older history is never judged).
-    if (decision.leadsSince) {
-      const postedAt = Date.parse(snowflakeTime(String(m.id)) || m.timestamp || "");
-      if (Number.isFinite(postedAt) && postedAt < Date.parse(decision.leadsSince) - LEADS_SINCE_GRACE_MS) return;
-    }
+    if (decision.leadsSince && !(messageTime(m) >= Date.parse(decision.leadsSince))) return;
     const isThread = info?.kind === "thread";
     // Inside a thread only the starter is a post (a forum post's first message has the thread's id).
     const isStarter = isThread && (Boolean(thread) || String(m.id) === String(m.channel_id));
@@ -287,7 +285,7 @@ export class Catcher {
     if (!isContentMessageType(m.type)) return;
     const { rows: enabled } = await q("SELECT id::text FROM ai_filter WHERE enabled AND id = ANY($1::bigint[])", [assigned.map((f) => f.filterId)]);
     const on = new Set(enabled.map((r) => r.id));
-    const postedAt = Date.parse(snowflakeTime(String(m.id)) || m.timestamp || "");
+    const postedAt = messageTime(m);
     const isThread = info?.kind === "thread";
     const isStarter = isThread && (Boolean(thread) || String(m.id) === String(m.channel_id));
     const input = buildOpportunityInput(
@@ -300,7 +298,7 @@ export class Catcher {
     for (const f of assigned) {
       if (!on.has(f.filterId)) continue;
       // only posts made after the filter was assigned (a catch-up of older history is never judged)
-      if (f.since && Number.isFinite(postedAt) && postedAt < Date.parse(f.since) - LEADS_SINCE_GRACE_MS) continue;
+      if (f.since && !(postedAt >= Date.parse(f.since))) continue;
       const { rows } = await q(
         `INSERT INTO filter_hit (filter_id, message_id, channel_id, guild_id, author_id, author_name, source, posted_at, url,
                                  server_name, channel_name, thread_title, author_is_bot, body, content_sha1)
