@@ -44,10 +44,10 @@ const CONFIRM_ABOVE_DAYS = 90;
 const dateLabel = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium" });
 
 const SCOPES = [
-	{ id: "latest", name: "50 pesan terakhir", detail: "Pilihan default yang biasanya jauh lebih cepat. Mengambil 50 pesan terbaru per percakapan, atau seluruh pesan jika jumlahnya kurang dari 50." },
-	{ id: "recent", name: "Beberapa hari terakhir", detail: "Rentang 7 hari atau lebih biasanya lebih lama. Solo menggulir chat untuk memuat pesan lama bila perlu." },
-	{ id: "range", name: "Rentang tanggal", detail: "Pilih tanggal mulai atau akhir. Rentang yang lebih panjang biasanya memerlukan lebih banyak waktu." },
-	{ id: "all", name: "Semua riwayat", detail: "Biasanya paling lama. Mencakup semua tanggal sesuai batas per channel teks server." },
+	{ id: "latest", name: "50 pesan terakhir", detail: "Hingga 50 pesan terbaru per percakapan." },
+	{ id: "recent", name: "Beberapa hari terakhir", detail: "Atur jumlah hari yang ingin disimpan." },
+	{ id: "range", name: "Rentang tanggal", detail: "Isi tanggal mulai, akhir, atau keduanya." },
+	{ id: "all", name: "Semua riwayat", detail: "Dari awal, sesuai batas per channel teks server." },
 ] as const;
 
 function percent(job: ExportJob) {
@@ -481,7 +481,10 @@ export function ExportPage({ status }: { status: Status | null }) {
 		<div className="stack">
 			<div className="export-layout">
 				<section className="card export-editor">
-					<SectionHeading icon="archive" title="Siapkan arsip" />
+					<div className="row between wrap section-toolbar">
+						<SectionHeading icon="archive" title="Siapkan arsip" />
+						{jobs.length > 0 && <button className="btn small" type="button" onClick={showHistory}><Icon name="clock" /> Lihat riwayat</button>}
+					</div>
 					<fieldset className="export-fieldset" disabled={inReview || Boolean(busy)}>
 						<legend>Riwayat pesan</legend>
 						<div className="export-scope">

@@ -72,7 +72,6 @@ function load() {
     exportDir: path.join(dataDir, "exports"),
     webDir: path.resolve(str("WEB_DIR", "./web/dist")),
     logLevel: str("LOG_LEVEL", "info"),
-    secretKey: str("SOLO_SECRET_KEY", ""),
     auth: Object.freeze({
       // __Host- (HTTPS only): bound to this exact host, never sent to other ports / subdomains.
       cookieName: bool("COOKIE_SECURE", false) ? "__Host-solo_sid" : "solo_sid",
@@ -195,17 +194,13 @@ function load() {
       conversationDelayMaxMs,
     }),
     ai: Object.freeze({
-      baseUrl: str("AI_BASE_URL", "").replace(/\/+$/, ""),
-      apiKey: str("AI_API_KEY", ""),
-      // When set, every office-gateway request goes through this unix socket (the local end of the SSH tunnel to
-      // jala's claude-servers); AI_BASE_URL then only supplies the scheme + path prefix.
-      socketPath: str("AI_SOCKET_PATH", ""),
       timeoutMs: int("AI_TIMEOUT_MS", 5 * 60 * 1000, { min: 1000 }),
       leadFilterSeedFile: path.resolve(str("LEAD_FILTER_SEED_FILE", "./seed/lead_filter_seed.json")),
     }),
-    // B4: the lead catcher shares the office AI gateway (jala's own key and quota) and must never starve jala's lead
-    // pipeline: hard caps on AI calls (every real gateway call counts, failed ones too), and a pause after gateway
-    // errors that doubles up to the max. 0 = no AI calls at all.
+    claude: Object.freeze({
+      cliPath: str("CLAUDE_CLI_PATH", process.platform === "win32" ? "claude.exe" : "claude"),
+    }),
+    // Hard caps on Claude Code calls, including failures. 0 keeps new items queued.
     leads: Object.freeze({
       maxCallsPerHour: int("LEADS_AI_MAX_PER_HOUR", 30, { min: 0, max: 10_000 }),
       maxCallsPerDay: int("LEADS_AI_MAX_PER_DAY", 200, { min: 0, max: 100_000 }),

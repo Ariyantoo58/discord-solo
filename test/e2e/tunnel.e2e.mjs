@@ -81,7 +81,7 @@ try {
 
   // 2. The app ("the Dell"), listening only on 127.0.0.3; default PUBLIC_ORIGIN (its port on 127.0.0.1 / localhost).
   const dbUrl = await freshDatabase("discord_solo_tunnel");
-  const env = appEnv({ port: PORT, dbUrl, dataDir: path.join(dir, "data"), fakeOrigin: "http://127.0.0.1:9", aiUrl: "", aiKey: "" });
+  const env = appEnv({ port: PORT, dbUrl, dataDir: path.join(dir, "data"), fakeOrigin: "http://127.0.0.1:9" });
   env.HOST = APP_HOST;
   delete env.PUBLIC_ORIGIN; // the default: http://127.0.0.1:18660, http://localhost:18660
   env.AUTO_START_REALTIME = "false";

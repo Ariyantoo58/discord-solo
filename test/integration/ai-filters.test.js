@@ -3,13 +3,20 @@
 // filters (a name + an instruction in plain words) are judged on the channels / DMs they are assigned to, through the
 // same AI path, one shared budget, a strict JSON schema, and an AI error never loses the message. Every REGRESSION
 // case fails on ff2b45a (no DM watch, no custom filters).
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { claudeCompletion } from "../../src/ai/claude-cli.js";
 import { migrate } from "../../src/db/migrate.js";
 import { q } from "../../src/db/pool.js";
 import { startAiStub } from "../ai-stub/server.mjs";
 import { startFakeDiscord } from "../fake-discord/index.mjs";
+import { seedClaudeFixture, stubClaudeCompletion } from "./claude-fixture.js";
 import { asGateway, loginFake, sleep, startHarness, waitUntil } from "./harness.js";
 import { recreateTestDb } from "./test-db.js";
+
+vi.mock(import("../../src/ai/claude-cli.js"), async (original) => ({
+  ...(await original()),
+  claudeCompletion: vi.fn(),
+}));
 
 let fake;
 let ai;
@@ -42,6 +49,8 @@ beforeAll(async () => {
   await recreateTestDb();
   await migrate();
   ai = await startAiStub({ port: 18651 });
+  vi.mocked(claudeCompletion).mockImplementation(stubClaudeCompletion);
+  await seedClaudeFixture();
   fake = await startFakeDiscord({ port: 18650, seed: 13, options: { captcha: false } });
   ids = fake.world.summary().ids;
   token = await loginFake(fake);
@@ -165,5 +174,45 @@ describe("R3: custom AI filters", () => {
     await settle();
     const judged = (await q("SELECT state, matched FROM filter_hit WHERE message_id = $1", [record.id])).rows[0];
     expect(judged).toEqual({ state: "judged", matched: true });
+  });
+
+  it("judges a watched message with the selected Claude profile and records its usage", async () => {
+    await q("DELETE FROM ai_call");
+    h = await startHarness({ fake, token, appOptions: { catcherOptions, bigServerOptions: { timings: NO_BIG } } });
+    await h.connect();
+    const first = await h.http("/claude/accounts", { method: "POST", body: { label: "Akun pertama" } });
+    const selected = await h.http("/claude/accounts", { method: "POST", body: { label: "Akun terpilih" } });
+    const select = () => h.http("/settings/ai", { method: "PUT", body: { mode: "claude", claudeAccountId: selected.json.id } });
+    expect((await h.http("/settings/ai", { method: "PUT", body: { mode: "office" } })).json.error).toBe("claude_only");
+    expect((await h.http("/settings/ai", { method: "PUT", body: { mode: "own", own: { baseUrl: ai.url } } })).json.error).toBe("claude_only");
+    expect((await select()).status).toBe(409);
+    await q("UPDATE claude_account SET status = 'active' WHERE id IN ($1, $2)", [first.json.id, selected.json.id]);
+    expect((await select()).json).toMatchObject({ mode: "claude", claude: { configured: true, accountId: selected.json.id } });
+    vi.mocked(claudeCompletion).mockResolvedValue({
+      model: "claude-fixture",
+      choices: [{ message: { content: '{"match":true,"reason":"Meminta penawaran."}' } }],
+    });
+    const filter = (await h.http("/ai-filters", { method: "POST", body: { name: "Penawaran Claude", instruction: "pesan yang minta penawaran" } })).json;
+    await h.http("/watch", { method: "PUT", body: { items: [{ channelId: ids.chDev, filters: [filter.id] }] } });
+    const calls = ai.calls.length;
+    const record = await post(ids.chDev, "Boleh minta penawaran untuk 17 sprite baru?", "userA");
+    const hit = await waitUntil(async () => {
+      await h.app.catcher.process();
+      const { items } = (await h.http("/filter-hits?view=matched")).json;
+      return items.find((item) => item.message_id === record.id);
+    }, { label: "matched filter result from selected Claude account" });
+    expect(hit).toMatchObject({ matched: true, model: "claude-fixture" });
+    expect(claudeCompletion).toHaveBeenCalledWith(
+      selected.json.id,
+      expect.objectContaining({
+        response_format: expect.objectContaining({ type: "json_schema" }),
+        messages: [expect.objectContaining({ role: "system" }), expect.objectContaining({ content: expect.stringContaining("17 sprite baru") })],
+      }),
+      expect.anything()
+    );
+    const { accounts } = (await h.http("/claude/accounts")).json;
+    expect(accounts.find((account) => account.id === selected.json.id).lastUsedAt).toBeTruthy();
+    expect(accounts.find((account) => account.id === first.json.id).lastUsedAt).toBeNull();
+    expect(ai.calls.length).toBe(calls);
   });
 });

@@ -33,7 +33,7 @@ const SNOWFLAKE = { test: isDbId };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ROW_ID = /^\d{1,18}$/;
 
-export function buildApi({ session, monitor, ingest, exporter, catcher, hub, storage = null, unblockReader = async () => null }) {
+export function buildApi({ session, monitor, ingest, exporter, catcher, hub, claudeAccounts, storage = null, unblockReader = async () => null }) {
   const api = express.Router();
   api.use(express.json({ limit: "512kb" }));
 
@@ -60,6 +60,7 @@ export function buildApi({ session, monitor, ingest, exporter, catcher, hub, sto
   );
 
   api.use(requireAuth);
+  api.use("/claude/accounts", claudeAccounts.api);
 
   api.get(
     "/auth/me",
@@ -512,7 +513,7 @@ export function buildApi({ session, monitor, ingest, exporter, catcher, hub, sto
   api.post("/leads/:id/truck", (_req, res) => res.status(501).json({ error: "truck_not_available" }));
 
   // ---------- settings ----------
-  api.get("/settings/ai", asyncRoute(async (_req, res) => res.json(await describeAi({ live: true }))));
+  api.get("/settings/ai", asyncRoute(async (_req, res) => res.json(await describeAi())));
   api.put(
     "/settings/ai",
     asyncRoute(async (req, res) => {

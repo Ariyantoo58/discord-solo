@@ -4,11 +4,14 @@
 // watched channel, an unknown thread, an edit Solo never had), "Export semua" with the DM list = the Direct Messages
 // panel, and AI on DMs + custom AI filters.
 // Usage: node test/e2e/full.e2e.mjs        (writes screenshots to the deploy folder's screens/)
+
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "patchright";
 import yauzl from "yauzl";
+import { selectClaudeFixture } from "../ai-stub/client.mjs";
 import { startAiStub } from "../ai-stub/server.mjs";
 import { startFakeDiscord } from "../fake-discord/index.mjs";
 import {
@@ -65,6 +68,8 @@ async function main() {
   await coolDown();
   fake = await startFakeDiscord({ port: 18620, seed: 1 });
   ai = await startAiStub({ port: 18621 });
+  const claudeFixture = path.join(RUN, "claude-fixture");
+  execFileSync(process.execPath, [path.join(ROOT, "test/ai-stub/claude.mjs"), "--install", claudeFixture, ai.url]);
   const summary = await control(fake.origin, "world-summary");
   const ids = summary.ids;
   const dbUrl = await freshDatabase("discord_solo_e2e");
@@ -74,9 +79,8 @@ async function main() {
     dbUrl,
     dataDir: path.join(RUN, "data"),
     fakeOrigin: fake.origin,
-    aiUrl: ai.url,
-    aiKey: ai.key,
     extra: {
+      CLAUDE_CLI_PATH: claudeFixture,
       BIG_SERVER_FIRST_DELAY_MIN_MS: "500",
       BIG_SERVER_FIRST_DELAY_MAX_MS: "1000",
       BIG_SERVER_PAUSE_MIN_MS: "1500",
@@ -118,6 +122,8 @@ async function main() {
     if (!c?.httpOnly || c.sameSite !== "Strict") throw new Error("session cookie flags");
     await shot(page, "02-account-empty");
   });
+
+  await selectClaudeFixture(page, app.base);
 
   // ---------- connect Discord through the live screencast ----------
   await check.step("Discord login through the screencast (email, password, captcha)", async () => {
@@ -357,6 +363,7 @@ async function main() {
 
   await check.step("R3: a custom AI filter (made in the UI, assigned to #general) catches a matching message; shown with its name; marked handled", async () => {
     await page.goto(`${app.base}/#/filter`);
+    await page.getByTestId("btn-new-filter").click();
     await page.fill('[data-testid="filter-form-new"] [data-testid="filter-name"]', "Minta harga");
     await page.fill('[data-testid="filter-form-new"] [data-testid="filter-instruction"]', "pesan yang minta harga atau penawaran");
     await page.click('[data-testid="filter-form-new"] [data-testid="filter-save"]');

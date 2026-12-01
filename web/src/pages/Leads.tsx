@@ -25,13 +25,13 @@ const VIEWS: [View, string][] = [
 
 const CODE_TEXT: Record<string, string> = {
 	ai_not_configured: "AI belum tersambung",
-	ai_unreachable: "AI tidak terjangkau (tunnel ke gateway kantor mati), menunggu",
+	ai_unreachable: "Layanan AI tidak terjangkau, menunggu",
 	ai_quota: "Kuota AI habis, menunggu kuota",
-	ai_paused: "AI kantor sedang error, penilaian dijeda (percobaan tidak hangus)",
+	ai_paused: "Layanan AI bermasalah, penilaian dijeda",
 	timeout: "AI kelamaan",
 	rate_limited: "AI dibatasi",
 	http_5xx: "AI error",
-	auth: "Kunci AI ditolak gateway",
+	auth: "Akun Claude perlu login ulang",
 	transport: "AI tidak terjangkau",
 	schema_violation: "Jawaban AI tidak sesuai format",
 	parse_error: "Jawaban AI bukan JSON",
@@ -70,8 +70,17 @@ function LeadCard({ lead, onUpdate }: { lead: Lead; onUpdate: (l: Lead) => void 
 		: [lead.server_name || "Direct Message", lead.channel_name, lead.author_name].filter(Boolean).join(" · ");
 	return (
 		<li className={`lead ${lead.status}`} data-testid="lead" data-verdict={lead.verdict || ""} data-state={lead.state} data-id={lead.id}>
-			<div className="row between">
-				<div className="row gap wrap">
+			<h3 className="lead-title">{lead.work_summary || lead.thread_title || lead.body.split("\n")[0].slice(0, 140)}</h3>
+			<div className="result-meta muted small">
+				<span>
+					{where}
+					{lead.thread_title ? ` › ${lead.thread_title}` : ""}
+					{lead.rate && lead.rate !== "Unknown" ? ` · ${lead.rate}` : ""}
+					{lead.engine && lead.engine !== "Unknown" ? ` · ${lead.engine}` : ""}
+				</span>
+				<time dateTime={lead.posted_at || undefined}>{fmtTime(lead.posted_at)}</time>
+			</div>
+			<div className="row gap wrap result-tags">
 					{lead.verdict === "approved" && lead.tier && <span className={`tier t${lead.tier}`}>{lead.tier === 4 ? "EMBER" : `T${lead.tier}`}</span>}
 					{lead.verdict === "rejected" && <span className="tag bad">ditolak</span>}
 					{lead.state !== "judged" && <span className="tag">{lead.state === "failed" ? "gagal" : "antri"}</span>}
@@ -81,21 +90,12 @@ function LeadCard({ lead, onUpdate }: { lead: Lead; onUpdate: (l: Lead) => void 
 						</span>
 					))}
 					{lead.status !== "new" && <span className="tag ok">{lead.status === "contacted" ? "sudah dihubungi" : "diabaikan"}</span>}
-				</div>
-				<span className="muted small">{fmtTime(lead.posted_at)}</span>
-			</div>
-			<div className="lead-title">{lead.work_summary || lead.thread_title || lead.body.split("\n")[0].slice(0, 140)}</div>
-			<div className="muted small">
-				{where}
-				{lead.thread_title ? ` › ${lead.thread_title}` : ""}
-				{lead.rate && lead.rate !== "Unknown" ? ` · ${lead.rate}` : ""}
-				{lead.engine && lead.engine !== "Unknown" ? ` · ${lead.engine}` : ""}
 			</div>
 			{lead.reason && <p className="lead-reason">{lead.reason}</p>}
 			{lead.error_code && lead.state !== "judged" && <p className="notice warn small">{CODE_TEXT[lead.error_code] || lead.error_code}</p>}
 			{open && <pre className="lead-body">{lead.body}</pre>}
 			{error && <p className="notice bad small">{error}</p>}
-			<div className="row gap wrap">
+			<div className="row gap wrap result-actions">
 				<button className="btn ghost small" type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
 					{open ? "Tutup isi" : "Lihat isi"}
 				</button>
@@ -172,31 +172,25 @@ export function LeadsPage({ status, refresh }: { status: Status | null; refresh?
 		};
 	}, [load, refresh]);
 
-	const aiReady = status ? (status.ai.mode === "own" ? status.ai.own.configured : status.ai.office.configured) : true;
-	const aiReachable = status ? status.ai.mode === "own" || status.ai.office.reachable !== false : true;
+	const aiReady = status?.ai.claude.configured ?? true;
 	const quota = status?.leads?.quota || null;
 	const breaker = status?.leads?.breaker || null;
 
 	return (
 		<div className="stack">
 			<section className="card">
-				<div className="row between wrap">
+				<div className="row between wrap section-toolbar">
 					<SectionHeading icon="leads" title="Kotak masuk leads" />
-					<a href="#/live" className="btn ghost"><Icon name="live" /> Atur sumber leads</a>
+					<a href="#/live?watch=1" className="btn"><Icon name="settings" /> Atur sumber leads</a>
 				</div>
 				{!aiReady && (
 					<p className="notice warn" data-testid="ai-missing">
-						AI belum tersambung. Post baru masuk antrean. <a href="#/pengaturan">Atur layanan AI</a>
-					</p>
-				)}
-				{aiReady && !aiReachable && (
-					<p className="notice warn" data-testid="ai-unreachable">
-						AI kantor sedang tidak terjangkau (tunnel). Post tetap dicatat dan dinilai otomatis begitu tersambung lagi.
+						Akun Claude belum siap. Post baru masuk antrean. <a href="#/pengaturan">Periksa akun yang dipakai</a>
 					</p>
 				)}
 				{quota && (
 					<p className="muted small quota" data-testid="ai-quota">
-						Panggilan AI: {quota.hour.used}/{quota.hour.cap} per jam · {quota.day.used}/{quota.day.cap} per 24 jam (batas keras, AI kantor dipakai bersama jala)
+						Panggilan AI: {quota.hour.used}/{quota.hour.cap} per jam · {quota.day.used}/{quota.day.cap} per 24 jam
 					</p>
 				)}
 				{quota?.capped && (
@@ -207,7 +201,7 @@ export function LeadsPage({ status, refresh }: { status: Status | null; refresh?
 				)}
 				{breaker && (
 					<p className="notice warn" data-testid="ai-paused">
-						AI kantor sedang bermasalah ({CODE_TEXT[breaker.code] || breaker.code}). Penilaian dijeda sampai {clock(breaker.until)}, lalu dicoba satu post dulu. Tidak
+						Layanan AI sedang bermasalah ({CODE_TEXT[breaker.code] || breaker.code}). Penilaian dijeda sampai {clock(breaker.until)}, lalu dicoba satu post dulu. Tidak
 						ada percobaan yang hangus.
 					</p>
 				)}
@@ -228,7 +222,7 @@ export function LeadsPage({ status, refresh }: { status: Status | null; refresh?
 				</div>
 				{loadError && <p className="notice bad" role="alert">{loadError} <button className="text-button" type="button" onClick={() => void load()}>Coba lagi</button></p>}
 				{items.length === 0 ? (
-					!loadError && (counts ? <EmptyState icon="leads" title="Belum ada leads di tampilan ini">Aktifkan leads pada channel atau DM di halaman Live.</EmptyState> : <p className="muted" role="status">Memuat leads…</p>)
+					!loadError && (counts ? <EmptyState icon="leads" title="Belum ada leads di tampilan ini">Centang Leads pada channel atau DM yang ingin dinilai.</EmptyState> : <p className="muted" role="status">Memuat leads…</p>)
 				) : (
 					<ul className="leads" data-testid="leads">
 						{items.map((l) => (

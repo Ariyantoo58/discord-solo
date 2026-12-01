@@ -176,6 +176,19 @@ export function AccountPage({ status, refresh }: { status: Status | null; refres
 
 	return (
 		<div className="grid account-grid">
+			{block && (
+				<section className="card account-alert" data-testid="reader-block" aria-label="Pembacaan Discord dijeda">
+					<span className="icon-tile"><Icon name="alert" /></span>
+					<div>
+						<h2>Pembacaan Discord dijeda</h2>
+						<p>{readerBlockText(block)} Export dan penyusulan pesan akan menunggu. Pantauan live tetap berjalan.</p>
+						<p className="small">Selesaikan verifikasi yang diminta di Discord sebelum melanjutkan.</p>
+						<button className="btn" type="button" disabled={busy} onClick={() => act("/discord/reader/unblock")} data-testid="btn-unblock">
+							Sudah saya cek, lanjutkan pembacaan
+						</button>
+					</div>
+				</section>
+			)}
 			<section className="card account-primary">
 				<SectionHeading icon="account" title="Koneksi akun" />
 				{acc.discordUserId ? (
@@ -222,8 +235,9 @@ export function AccountPage({ status, refresh }: { status: Status | null; refres
 								: " Klik Mulai pantau untuk mencoba lagi."}
 					</p>
 				)}
-				{error && <p className="notice bad">{error}</p>}
+				{error && <p className="notice bad" role="alert">{error}</p>}
 				<div className="row gap wrap account-actions">
+					{connected && <a className="btn primary" href="#/live"><Icon name="live" /> Buka pantauan <Icon name="arrow" /></a>}
 					<button className={`btn ${needsLogin ? "primary" : ""}`} type="button" onClick={() => setShowLogin(true)} disabled={busy || c.state === "logging_in"} data-testid="btn-login">
 						{acc.discordUserId ? "Login ulang" : "Hubungkan akun Discord"}
 					</button>
@@ -250,25 +264,13 @@ export function AccountPage({ status, refresh }: { status: Status | null; refres
 				<dl className="account-metrics">
 					<div><dt>Pesan tersimpan</dt><dd>{num(status.counts.messages)}</dd></div>
 					<div><dt>Server</dt><dd data-testid="guild-count">{num(status.counts.guilds)}{status.counts.guilds_lost ? <small>{num(status.counts.guilds_lost)} hilang</small> : null}</dd></div>
-					<div><dt>DM</dt><dd>{num(status.counts.dms)}</dd></div>
+					<div><dt>Channel</dt><dd>{num(status.counts.channels)}</dd></div>
+					<div><dt>Percakapan DM</dt><dd>{num(status.counts.dms)}{status.counts.dm_requests ? <small>{num(status.counts.dm_requests)} permintaan pesan</small> : null}</dd></div>
 				</dl>
-				<a className="btn ghost" href="#/live"><Icon name="live" /> Buka pantauan <Icon name="arrow" /></a>
 			</section>
 
 			<section className="card">
 				<SectionHeading icon="check" title="Kondisi koneksi" />
-				{block && (
-					<div className="notice bad" data-testid="reader-block">
-						<p>
-							<span className="strong">Pembacaan data dihentikan</span> ({fmtTime(block.at)}): {readerBlockText(block)} Export dan penyusulan pesan berhenti
-							supaya akun tidak makin dicurigai. Pantauan live tetap jalan.
-						</p>
-						<p>Buka Discord di HP / PC dengan akun ini dan selesaikan yang diminta (verifikasi email / nomor HP, captcha). Setelah itu baru lanjutkan.</p>
-						<button className="btn" type="button" disabled={busy} onClick={() => act("/discord/reader/unblock")} data-testid="btn-unblock">
-							Sudah saya cek, lanjutkan pembacaan
-						</button>
-					</div>
-				)}
 				<dl className="kv" data-testid="health">
 					<dt>Koneksi Discord</dt>
 					<dd>{g ? (g.healthy ? "sehat" : g.phase === "offline" ? "terputus" : g.phase) : "-"}</dd>
@@ -276,20 +278,6 @@ export function AccountPage({ status, refresh }: { status: Status | null; refres
 					<dd>{g?.lastConnectedAt ? fmtTime(g.lastConnectedAt) : "-"}</dd>
 					<dt>Aktivitas terakhir</dt>
 					<dd data-testid="last-event">{status.lastEventAt ? ago(status.lastEventAt) : g?.lastDispatchAt ? ago(g.lastDispatchAt) : "-"}</dd>
-					<dt>READY / RESUMED</dt>
-					<dd>
-						{g ? `${g.readies} / ${g.resumes}` : "-"}
-						{g?.lastReadyAt ? ` (READY ${ago(g.lastReadyAt)})` : ""}
-					</dd>
-					<dt>Putus / reload / buat ulang</dt>
-					<dd>{g ? `${g.disconnects} / ${g.reloads} / ${g.recreates}` : "-"}</dd>
-					<dt>Internet putus</dt>
-					<dd>{g ? `${g.outages || 0}x` : "-"}</dd>
-					<dt>Channel</dt>
-					<dd>
-						{status.counts.channels}
-						{status.counts.dm_requests ? ` · ${status.counts.dm_requests} permintaan pesan` : ""}
-					</dd>
 					<dt>Teman</dt>
 					<dd>{status.counts.friends}</dd>
 					<dt>Pesan yang disusul</dt>
@@ -297,6 +285,17 @@ export function AccountPage({ status, refresh }: { status: Status | null; refres
 						{status.backfill.runs ? `${status.backfill.stored} pesan tersusul (${ago(status.backfill.lastAt)})` : "-"}
 					</dd>
 				</dl>
+				{g && <details className="technical-details">
+					<summary>Detail teknis koneksi</summary>
+					<dl className="kv">
+						<dt>READY / RESUMED</dt>
+						<dd>{g.readies} / {g.resumes}{g.lastReadyAt ? ` (READY ${ago(g.lastReadyAt)})` : ""}</dd>
+						<dt>Putus / muat ulang / buat ulang</dt>
+						<dd>{g.disconnects} / {g.reloads} / {g.recreates}</dd>
+						<dt>Internet putus</dt>
+						<dd>{g.outages || 0} kali</dd>
+					</dl>
+				</details>}
 				{connected && g && !g.hasClientHeaders && <p className="notice warn small">Header klien belum tertangkap (pembacaan riwayat menunggu).</p>}
 			</section>
 
@@ -318,7 +317,7 @@ export function AccountPage({ status, refresh }: { status: Status | null; refres
 				)}
 			</section>
 
-			<section className="card">
+			<section className="card account-history">
 				<SectionHeading icon="clock" title="Riwayat koneksi" />
 				{events.length === 0 && <EmptyState icon="clock" title="Belum ada aktivitas koneksi" />}
 				<ul className="list health-events small" data-testid="health-events">

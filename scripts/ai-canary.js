@@ -1,12 +1,12 @@
-// ONE synthetic lead-filter call through Solo's configured AI path (the office gateway over the SSH tunnel): a fake
+// ONE synthetic lead-filter call through Solo's selected Claude Code account: a fake
 // job post goes through THE lead filter exactly like a real watched post (same system text, contract v2 user
 // message, strict schema). Nothing is stored. Prints the verdict and who answered; never prints a key.
 //   docker compose exec app node scripts/ai-canary.js
 // 0.3.0: `--custom` sends ONE synthetic call through a custom AI filter instead (its own strict json_schema
-// "custom_filter"), to check the gateway accepts that schema too:
+// "custom_filter"), to check that Claude Code accepts that schema too:
 //   docker compose exec app node scripts/ai-canary.js --custom
 import { closeDb } from "../src/db/pool.js";
-import { aiReachable, describeAi } from "../src/leads/ai-client.js";
+import { describeAi } from "../src/leads/ai-client.js";
 import { judgeCustom } from "../src/leads/ai-filters.js";
 import { getLeadFilter } from "../src/leads/filter-store.js";
 import { judgePost } from "../src/leads/judge.js";
@@ -16,7 +16,7 @@ const custom = process.argv.includes("--custom");
 
 try {
   const ai = await describeAi();
-  const reachable = await aiReachable();
+  const configured = ai.claude.configured;
   const filter = await getLeadFilter();
   if (!filter.ok && !custom) throw new Error(`no usable filter: ${filter.error}`);
   const now = new Date().toISOString();
@@ -43,8 +43,8 @@ try {
     });
     console.log(
       JSON.stringify({
-        path: ai.office.host,
-        reachable,
+        source: ai.mode,
+        configured,
         kind: "custom_filter",
         ok: result.ok,
         match: result.verdict?.match ?? null,
@@ -59,8 +59,8 @@ try {
     const result = await judgePost({ filter: filter.filter, userMessage, timeoutMs: 180_000 });
     console.log(
       JSON.stringify({
-        path: ai.office.host,
-        reachable,
+        source: ai.mode,
+        configured,
         filterVersion: filter.filter.version,
         ok: result.ok,
         verdict: result.verdict?.verdict ?? null,

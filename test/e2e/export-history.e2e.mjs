@@ -57,7 +57,7 @@ try {
   const summary = fake.world.summary();
   const dbUrl = await freshDatabase("discord_solo_browser_export");
   Object.assign(process.env, appEnv({
-    port, dbUrl, dataDir: root, fakeOrigin: fake.origin, aiUrl: "", aiKey: "",
+    port, dbUrl, dataDir: root, fakeOrigin: fake.origin,
     extra: {
       READER_MIN_INTERVAL_MS: "0", READER_JITTER_MS: "0", AUTO_START_REALTIME: "true", STORAGE_PAUSE_FREE_BYTES: "0",
       EXPORT_CONVERSATION_DELAY_MIN_MS: String(conversationDelay.min), EXPORT_CONVERSATION_DELAY_MAX_MS: String(conversationDelay.max),

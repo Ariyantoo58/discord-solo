@@ -1,18 +1,24 @@
-// The mini-jala on real Postgres + the deterministic AI stub (office-gateway protocol): which posts become leads,
-// the verdict columns, retries, same-content reuse, "AI not configured" waiting, the own-key slot encryption.
+// Lead filtering on Postgres with a simulated Claude Code account: verdicts, retries, reuse, and waiting for login.
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { claudeCompletion } from "../../src/ai/claude-cli.js";
 import { migrate } from "../../src/db/migrate.js";
 import { q } from "../../src/db/pool.js";
-import { decryptSecret, describeAi, saveAiSettings } from "../../src/leads/ai-client.js";
+import { describeAi, saveAiSettings } from "../../src/leads/ai-client.js";
 import { Catcher, listLeads } from "../../src/leads/catcher.js";
 import { ensureLeadFilterSeeded, invalidateLeadFilterCache } from "../../src/leads/filter-store.js";
 import { startAiStub } from "../ai-stub/server.mjs";
+import { seedClaudeFixture, stubClaudeCompletion } from "./claude-fixture.js";
 import { recreateTestDb } from "./test-db.js";
 
 let ai;
 let catcher;
+let accountId;
+vi.mock(import("../../src/ai/claude-cli.js"), async (original) => ({
+  ...(await original()),
+  claudeCompletion: vi.fn(),
+}));
 const ingest = new EventEmitter();
 let seq = 1_100_000_000_000_000_000n;
 const nextId = () => {
@@ -47,6 +53,8 @@ beforeAll(async () => {
   await migrate();
   await q("DELETE FROM lead");
   await q("DELETE FROM setting");
+  vi.mocked(claudeCompletion).mockImplementation(stubClaudeCompletion);
+  accountId = await seedClaudeFixture();
   invalidateLeadFilterCache();
   expect((await ensureLeadFilterSeeded()).status).toBe("seeded");
   // Short gateway-error pause so the retry tests do not wait a minute (B4 breaker; its own tests: leads-budget.test.js).
@@ -116,22 +124,19 @@ describe("lead catcher", () => {
     expect(reused).toHaveLength(1);
   });
 
-  it("waits (does not fail) while the AI is not configured; the own-key slot stores the key encrypted", async () => {
-    const saved = await saveAiSettings({ mode: "own", own: { baseUrl: "http://127.0.0.1:1", model: "x" } });
-    expect(saved.own.configured).toBe(false);
+  it("queues leads when the selected login expires and ignores stored endpoint settings", async () => {
+    await q("UPDATE claude_account SET status = 'expired' WHERE id = $1", [accountId]);
+    await q("UPDATE setting SET value = value || $1::jsonb WHERE key = 'ai'", [JSON.stringify({ mode: "own", own: { baseUrl: ai.url } })]);
+    expect(await describeAi()).toMatchObject({ mode: "claude", claude: { accountId, configured: false } });
+    const calls = ai.calls.length;
     await catcher.onMessage(post({ content: "Hiring a Roblox scripter, paid $50" }));
     await settle();
     const { rows } = await q("SELECT state, error_code FROM lead WHERE body LIKE '%Roblox scripter%'");
     expect(rows[0]).toEqual({ state: "queued", error_code: "ai_not_configured" });
-
-    await saveAiSettings({ mode: "own", own: { baseUrl: "http://127.0.0.1:1", model: "x", apiKey: "sk-test-1234567890" } });
-    const { rows: stored } = await q("SELECT value FROM setting WHERE key = 'ai'");
-    expect(JSON.stringify(stored[0].value)).not.toContain("sk-test-1234567890");
-    expect(decryptSecret(stored[0].value.own.keyEnc)).toBe("sk-test-1234567890");
-    const described = await describeAi();
-    expect(described.own).toMatchObject({ configured: true, keyLast4: "7890" });
-    expect(JSON.stringify(described)).not.toContain("sk-test");
-    await saveAiSettings({ mode: "office" });
+    expect(ai.calls).toHaveLength(calls);
+    await expect(saveAiSettings({ mode: "own", own: { baseUrl: ai.url } })).rejects.toMatchObject({ code: "claude_only" });
+    await q("UPDATE claude_account SET status = 'active' WHERE id = $1", [accountId]);
+    await saveAiSettings({ claudeAccountId: accountId });
     await q("UPDATE lead SET next_attempt_at = now() WHERE state = 'queued'");
     await settle();
     const { rows: after } = await q("SELECT state FROM lead WHERE body LIKE '%Roblox scripter%'");

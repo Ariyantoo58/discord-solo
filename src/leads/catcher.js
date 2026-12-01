@@ -1,21 +1,20 @@
 // The mini-jala: every new post in a watched channel (live, a forum post's first message, or gap-backfilled) becomes
 // a `lead` row, judged by THE lead filter (contract v2, judged one at a time). The post's input is built exactly like
 // jala's catcher (vendored buildOpportunityInput + renderFilterUserMessage), so the same post gets the same message.
-// B4 (2026-11-24): the AI is the SHARED office gateway (jala's own key and quota), so the catcher can never flood it:
+// Both queues share hard limits and backoff for the selected Claude Code account:
 //   - only channels the owner ticked "leads" for (watch.leads, off by default), and only posts newer than that tick;
 //   - a hard cap on real AI calls per rolling hour and per rolling 24 h (LEADS_AI_MAX_PER_HOUR / _PER_DAY, counted
 //     in ai_call, failed calls too); when it is reached, nothing is called and the queue shows "menunggu kuota";
-//   - after a gateway error (5xx, timeout, 429, refused key, unreachable) every call pauses, 1 min doubling to 30 min
+//   - after an AI error (5xx, timeout, 429, refused login, unreachable) calls pause, 1 min doubling to 30 min
 //     (one probe call when the pause ends), and the lead goes back to the queue WITHOUT burning one of its tries;
-//   - the gateway's /health is asked only while a lead is due.
 // R3 (0.3.0): DMs and group DMs can be ticked for leads too (their link is https://discord.com/channels/@me/<c>/<m>),
 // and the owner's own AI filters (ai-filters.js) judge posts of the channels / DMs they are assigned to. Leads and
-// custom filters share ONE queue worker, ONE budget (every real call is an ai_call row) and ONE gateway-error pause.
+// custom filters share one queue worker, one budget (each call has an ai_call row) and one retry pause.
 import config from "../config.js";
 import { q } from "../db/pool.js";
 import log from "../log.js";
 import { snowflakeTime } from "../store/discord-store.js";
-import { aiAvailable, aiReachable } from "./ai-client.js";
+import { aiAvailable } from "./ai-client.js";
 import { filterRev, getFilter, judgeCustom } from "./ai-filters.js";
 import { getLeadFilter } from "./filter-store.js";
 import { judgePost, modelGateBlocks } from "./judge.js";
@@ -422,12 +421,6 @@ export class Catcher {
         await this._markWaiting("ai_paused", `AI dijeda sampai ${new Date(this.breaker.until).toISOString()} (${this.breaker.code})`);
         return;
       }
-      // Configured but unreachable (the SSH tunnel to the office gateway is down): wait, burn no attempts.
-      if (!(await aiReachable())) {
-        await this._markWaiting("ai_unreachable", "AI tidak terjangkau");
-        this.lastProblem = { code: "ai_unreachable", at: new Date().toISOString() };
-        return;
-      }
       for (let i = 0; i < 20 && !this.stopped; i += 1) {
         // B4: the budget is checked before EVERY call.
         const quota = await this.usage();
@@ -455,7 +448,7 @@ export class Catcher {
     // A refused key will not fix itself in a minute: wait the longest right away.
     const pauseMs = code === "auth" ? maxMs : Math.min(maxMs, baseMs * 2 ** Math.min(failures - 1, 20));
     this.breaker = { until: Date.now() + pauseMs, failures, code, at: new Date().toISOString() };
-    clog.warn("AI gateway error: every lead call paused", { code, pauseMs, failures });
+    clog.warn("Claude Code calls paused", { code, pauseMs, failures });
     return this.breaker;
   }
 
@@ -529,7 +522,7 @@ export class Catcher {
       if (gatewayErrors >= MAX_GATEWAY_ERRORS_PER_LEAD) {
         await q(
           "UPDATE lead SET state = 'failed', gateway_errors = $2, error_code = $3, error_detail = $4, next_attempt_at = NULL WHERE id = $1",
-          [lead.id, gatewayErrors, result.errorCode, `gagal ${gatewayErrors}x di gateway: ${String(result.detail || "").slice(0, 250)}`]
+          [lead.id, gatewayErrors, result.errorCode, `gagal ${gatewayErrors}x di Claude Code: ${String(result.detail || "").slice(0, 250)}`]
         );
       } else {
         // Back in the queue after the pause; a lead that just failed goes behind the others (a different post probes next).
@@ -624,7 +617,7 @@ export class Catcher {
           hit.id,
           gatewayErrors,
           result.errorCode,
-          `gagal ${gatewayErrors}x di gateway: ${String(result.detail || "").slice(0, 250)}`,
+          `gagal ${gatewayErrors}x di Claude Code: ${String(result.detail || "").slice(0, 250)}`,
         ]);
       } else {
         await q(

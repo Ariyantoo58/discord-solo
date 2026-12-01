@@ -52,18 +52,13 @@ function PasswordForm() {
 
 function AiForm({ refresh }: { refresh: () => void }) {
 	const [info, setInfo] = useState<AiInfo | null>(null);
-	const [mode, setMode] = useState<"office" | "own">("office");
-	const [baseUrl, setBaseUrl] = useState("");
-	const [model, setModel] = useState("");
-	const [apiKey, setApiKey] = useState("");
+	const [claudeAccountId, setClaudeAccountId] = useState("");
 	const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 	const [busy, setBusy] = useState(false);
 	useEffect(() => {
 		void api<AiInfo>("/settings/ai").then((i) => {
 			setInfo(i);
-			setMode(i.mode);
-			setBaseUrl(i.own.baseUrl || "");
-			setModel(i.own.model || "");
+			setClaudeAccountId(i.claude.accounts.find((account) => account.id === i.claude.accountId)?.id || i.claude.accounts[0]?.id || "");
 		}).catch((err) => setMsg({ ok: false, text: errorText(err) }));
 	}, []);
 	const save = async (e: React.FormEvent) => {
@@ -71,9 +66,11 @@ function AiForm({ refresh }: { refresh: () => void }) {
 		setBusy(true);
 		setMsg(null);
 		try {
-			const i = await api<AiInfo>("/settings/ai", { method: "PUT", body: { mode, own: { baseUrl, model, ...(apiKey ? { apiKey } : {}) } } });
+			const i = await api<AiInfo>("/settings/ai", {
+				method: "PUT",
+				body: { claudeAccountId },
+			});
 			setInfo(i);
-			setApiKey("");
 			setMsg({ ok: true, text: "Tersimpan." });
 			refresh();
 		} catch (err) {
@@ -84,38 +81,29 @@ function AiForm({ refresh }: { refresh: () => void }) {
 	};
 	if (!info) return msg ? <p className="notice bad" role="alert">{msg.text}</p> : <p className="muted" role="status">Memuat layanan AI…</p>;
 	return (
-		<form onSubmit={save} className="form" aria-label="Pengaturan AI">
-			<label className="choice">
-				<input type="radio" name="aimode" checked={mode === "office"} onChange={() => setMode("office")} />
-				<span><strong>Gateway kantor</strong>
-					<small>{info.office.configured ? `${info.office.host} · ${info.office.reachable === false ? "Tidak terjangkau" : "Tersambung"}` : "Belum dikonfigurasi di server."}</small>
-				</span>
-			</label>
-			<label className="choice">
-				<input type="radio" name="aimode" checked={mode === "own"} onChange={() => setMode("own")} />
-				<span><strong>Kunci API sendiri</strong><small>Layanan yang kompatibel dengan OpenAI.</small></span>
-			</label>
-			{mode === "own" && (
-				<>
-					<label>
-						Base URL
-						<input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.openai.com/v1" />
-					</label>
-					<label>
-						Model
-						<input value={model} onChange={(e) => setModel(e.target.value)} placeholder="gpt-..." />
-					</label>
-					<label>
-						API key {info.own.keyLast4 ? <span className="muted small">(tersimpan, akhiran …{info.own.keyLast4})</span> : null}
-						<input type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={info.own.keyLast4 ? "biarkan kosong untuk tetap" : ""} />
-					</label>
-					{!info.secretKeyConfigured && <p className="notice warn small">SOLO_SECRET_KEY belum diisi di server: kunci tidak bisa disimpan.</p>}
-				</>
-			)}
+		<form onSubmit={save} className="form settings-ai-form" aria-label="Pengaturan AI" aria-busy={busy}>
+			<div className="row between wrap settings-ai-status">
+				<p className="muted">Sumber untuk Filter AI dan Leads.</p>
+				<span className={`pill ${info.claude.configured ? "ok" : "warn"}`}><span className="dot" />{info.claude.configured ? "Claude tersambung" : "Perlu akun Claude"}</span>
+			</div>
+			{info.claude.accounts.length ? (
+				<label>
+					Akun yang dipakai
+					<select value={claudeAccountId} onChange={(e) => setClaudeAccountId(e.target.value)} required>
+						<option value="" disabled>Pilih akun Claude</option>
+						{info.claude.accounts.map((account) => (
+							<option key={account.id} value={account.id}>{account.label || account.email || `Akun ${account.id.slice(0, 8)}`}</option>
+						))}
+					</select>
+				</label>
+			) : <p className="notice warn">Login melalui menu <a href="#/akun-claude">Akun Claude</a> untuk memilih akun.</p>}
 			{msg && <p className={`notice ${msg.ok ? "ok" : "bad"}`} role={msg.ok ? "status" : "alert"}>{msg.text}</p>}
-			<button className="btn primary" type="submit" disabled={busy}>
-				{busy ? "Menyimpan…" : "Simpan pengaturan AI"}
-			</button>
+			<div className="row gap wrap settings-actions">
+				<button className="btn primary" type="submit" disabled={busy || !claudeAccountId || claudeAccountId === info.claude.accountId}>
+					{busy ? "Menyimpan…" : "Simpan akun"}
+				</button>
+				<a className="btn" href="#/akun-claude"><Icon name="account" /> Kelola akun Claude</a>
+			</div>
 		</form>
 	);
 }
@@ -222,32 +210,45 @@ function MonitorSettings({ refresh }: { refresh: () => void }) {
 
 export function SettingsPage({ status, onLoggedOut, refresh }: { status: Status | null; onLoggedOut: () => void; refresh: (bg?: boolean) => Promise<void> }) {
 	const [me, setMe] = useState<{ username: string; expiresAt: string; idleMinutes: number } | null>(null);
+	const [loggingOut, setLoggingOut] = useState(false);
+	const [logoutError, setLogoutError] = useState<string | null>(null);
 	useEffect(() => {
 		void api<typeof me>("/auth/me").then(setMe).catch(() => {});
 	}, []);
 	const logout = async () => {
-		await api("/auth/logout", { method: "POST" }).catch(() => {});
-		socket.close();
-		onLoggedOut();
+		setLoggingOut(true);
+		setLogoutError(null);
+		try {
+			await api("/auth/logout", { method: "POST" });
+			socket.close();
+			onLoggedOut();
+		} catch (error) {
+			setLogoutError(errorText(error));
+		} finally {
+			setLoggingOut(false);
+		}
 	};
 	return (
 		<div className="grid settings-grid">
 			<section className="card">
-				<SectionHeading icon="lock" title="Keamanan akun Solo" />
-				<div className="row between wrap settings-session">
-					{me && <div><strong>{me.username}</strong><div className="small muted">Sesi berakhir {fmtTime(me.expiresAt)} atau setelah {me.idleMinutes} menit tanpa aktivitas.</div></div>}
-					<button className="btn ghost" type="button" onClick={logout} data-testid="btn-logout"><Icon name="arrow" /> Keluar dari Solo</button>
-				</div>
-				<h3>Ganti password</h3>
-				<PasswordForm />
+				<SectionHeading icon="settings" title="Layanan AI" />
+				<AiForm refresh={() => void refresh(false)} />
 			</section>
 			<section className="card">
 				<SectionHeading icon="live" title="Pantauan Discord" />
 				<MonitorSettings refresh={() => void refresh(false)} />
 			</section>
 			<section className="card">
-				<SectionHeading icon="settings" title="Layanan AI" />
-				<AiForm refresh={() => void refresh(false)} />
+				<SectionHeading icon="lock" title="Keamanan akun Solo" />
+				<div className="row between wrap settings-session">
+					{me && <div><strong>{me.username}</strong><div className="small muted">Sesi berakhir {fmtTime(me.expiresAt)} atau setelah {me.idleMinutes} menit tanpa aktivitas.</div></div>}
+					<button className="btn ghost" type="button" onClick={logout} disabled={loggingOut} data-testid="btn-logout"><Icon name="arrow" /> {loggingOut ? "Keluar…" : "Keluar dari Solo"}</button>
+				</div>
+				{logoutError && <p className="notice bad" role="alert">{logoutError}</p>}
+				<details className="technical-details settings-password">
+					<summary>Ganti password</summary>
+					<PasswordForm />
+				</details>
 			</section>
 			<section className="card">
 				<SectionHeading icon="filter" title="Filter lead" />

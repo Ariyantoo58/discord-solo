@@ -69,7 +69,6 @@ export function errorText(err: unknown): string {
 		from_after_to: "Tanggal mulai setelah tanggal akhir.",
 		login_in_progress: "Login Discord sedang berlangsung.",
 		realtime_start_failed: "Gagal memulai pantauan. Coba lagi atau Login ulang.",
-		secret_key_missing: "SOLO_SECRET_KEY belum diisi di server, kunci tidak bisa disimpan.",
 		csrf_rejected: "Permintaan ditolak (CSRF).",
 		confirm_required: "Export ini besar: konfirmasi dulu.",
 		reader_blocked: "Pembacaan data sedang dihentikan karena Discord menolak akses akun. Cek di tab Akun dulu.",
@@ -85,6 +84,9 @@ export function errorText(err: unknown): string {
 		filter_instruction_too_long: "Instruksi filter terlalu panjang (maksimal 2.000 karakter).",
 		filter_invalid_input: "Nama atau instruksi filter tidak valid.",
 		invalid_settings: "Pengaturan tidak valid.",
+		claude_account_required: "Pilih akun Claude yang akan dipakai.",
+		claude_account_inactive: "Akun Claude ini perlu login ulang.",
+		claude_only: "Pilih akun Claude Code lokal sebagai sumber AI.",
 		not_found: "Tidak ditemukan (mungkin sudah dihapus).",
 	};
 	return map[code] || `Terjadi kesalahan (${code}).`;

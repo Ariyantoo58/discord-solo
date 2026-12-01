@@ -21,6 +21,9 @@ const paths = {
 	chevron: "m9 6 6 6-6 6",
 	paperclip: "m8 13 7-7a3 3 0 1 1 4 4l-9 9a5 5 0 1 1-7-7l8-8",
 	alert: "m12 3 10 17H2z M12 9v4 M12 16h.01",
+	menu: "M4 6h16M4 12h16M4 18h16",
+	close: "m6 6 12 12M18 6 6 18",
+	plus: "M12 5v14M5 12h14",
 } as const;
 
 export type IconName = keyof typeof paths;
@@ -49,12 +52,13 @@ export function SectionHeading({ icon, title, children }: { icon: IconName; titl
 	);
 }
 
-export function EmptyState({ icon, title, children }: { icon: IconName; title: string; children?: ReactNode }) {
+export function EmptyState({ icon, title, children, action }: { icon: IconName; title: string; children?: ReactNode; action?: ReactNode }) {
 	return (
 		<div className="empty-state">
 			<span className="icon-tile"><Icon name={icon} /></span>
 			<p className="strong">{title}</p>
 			{children && <p className="muted small">{children}</p>}
+			{action && <div className="empty-action">{action}</div>}
 		</div>
 	);
 }

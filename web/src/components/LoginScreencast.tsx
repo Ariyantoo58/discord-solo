@@ -33,6 +33,8 @@ const FAIL_TEXT: Record<string, string> = {
 export function LoginScreencast({ onClose }: { onClose: () => void }) {
 	const dialogRef = useRef<HTMLDialogElement>(null);
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
+	const touchInput = useRef<HTMLInputElement>(null);
+	const touch = useRef<{ id: number; x: number; y: number; scrolling: boolean } | null>(null);
 	const [state, setState] = useState("opening");
 	const [reason, setReason] = useState<string | null>(null);
 	const [hasFrame, setHasFrame] = useState(false);
@@ -148,21 +150,48 @@ export function LoginScreencast({ onClose }: { onClose: () => void }) {
 	const failed = state === "failed" || Boolean(error);
 
 	const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-		if (!active) return;
+		if (!active || (e.pointerType === "touch" && !e.isPrimary)) return;
 		e.preventDefault();
 		canvasRef.current?.focus();
 		canvasRef.current?.setPointerCapture(e.pointerId);
+		if (e.pointerType === "touch") {
+			touch.current = { id: e.pointerId, x: e.clientX, y: e.clientY, scrolling: false };
+			return;
+		}
 		push({ type: "down", ...pos(e), button: button(e.button), t: performance.now(), modifiers: mods(e) }, true);
 	};
 	const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
 		if (!active) return;
 		const now = performance.now();
+		if (e.pointerType === "touch") {
+			const gesture = touch.current;
+			if (!gesture || gesture.id !== e.pointerId) return;
+			const dx = gesture.x - e.clientX;
+			const dy = gesture.y - e.clientY;
+			if (!gesture.scrolling && Math.hypot(dx, dy) < 8) return;
+			gesture.x = e.clientX;
+			gesture.y = e.clientY;
+			gesture.scrolling = true;
+			const rect = e.currentTarget.getBoundingClientRect();
+			push({ type: "wheel", ...pos(e), deltaX: dx * e.currentTarget.width / rect.width, deltaY: dy * e.currentTarget.height / rect.height, t: now });
+			return;
+		}
 		if (now - lastMove.current < MOVE_THROTTLE_MS) return;
 		lastMove.current = now;
 		push({ type: "move", ...pos(e), t: now });
 	};
 	const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
 		if (!active) return;
+		if (e.pointerType === "touch") {
+			const gesture = touch.current;
+			if (!gesture || gesture.id !== e.pointerId) return;
+			touch.current = null;
+			if (gesture.scrolling) return;
+			const point = { ...pos(e), button: "left", t: performance.now() };
+			push({ type: "down", ...point });
+			push({ type: "up", ...point }, true);
+			return;
+		}
 		push({ type: "up", ...pos(e), button: button(e.button), t: performance.now(), modifiers: mods(e) }, true);
 	};
 	const onWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
@@ -186,6 +215,20 @@ export function LoginScreencast({ onClose }: { onClose: () => void }) {
 		e.preventDefault();
 		const text = e.clipboardData.getData("text/plain").slice(0, 1000);
 		if (text) push({ type: "text", text, t: performance.now() }, true);
+	};
+
+	const sendTouchText = (e: React.FormEvent) => {
+		e.preventDefault();
+		const input = touchInput.current;
+		if (!active || !input?.value) return;
+		const text = input.value.slice(0, 1000);
+		input.value = "";
+		push({ type: "text", text, t: performance.now() }, true);
+	};
+	const eraseRemoteCharacter = () => {
+		const backspace = { key: "Backspace", code: "Backspace", t: performance.now() };
+		push({ type: "key", ...backspace });
+		push({ type: "keyup", ...backspace }, true);
 	};
 
 	const cancel = async () => {
@@ -216,6 +259,7 @@ export function LoginScreencast({ onClose }: { onClose: () => void }) {
 					onPointerDown={onPointerDown}
 					onPointerMove={onPointerMove}
 					onPointerUp={onPointerUp}
+					onPointerCancel={(e) => { if (touch.current?.id === e.pointerId) touch.current = null; }}
 					onWheel={onWheel}
 					onKeyDown={onKeyDown}
 					onKeyUp={onKeyUp}
@@ -230,7 +274,22 @@ export function LoginScreencast({ onClose }: { onClose: () => void }) {
 					</div>
 				)}
 			</div>
-			{active && hasFrame && <p className="hint">Klik jendela Discord untuk mulai mengetik. Gunakan Ctrl+V atau ⌘V untuk menempel teks.</p>}
+			{active && hasFrame && (
+				<>
+					<p className="hint screencast-keyboard-hint">Klik jendela Discord untuk mulai mengetik. Gunakan Ctrl+V atau ⌘V untuk menempel teks.</p>
+					<form className="form screencast-touch-controls" onSubmit={sendTouchText} aria-label="Input sentuh Discord">
+						<p className="hint">Ketuk kolom di jendela Discord, lalu ketik dan kirim teks di sini.</p>
+						<label>
+							Teks untuk Discord
+							<input ref={touchInput} type="password" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={1000} />
+						</label>
+						<div className="row gap wrap">
+							<button className="btn primary" type="submit">Kirim teks</button>
+							<button className="btn" type="button" onClick={eraseRemoteCharacter}>Hapus karakter</button>
+						</div>
+					</form>
+				</>
+			)}
 		</dialog>
 	);
 }

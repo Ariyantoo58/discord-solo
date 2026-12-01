@@ -27,6 +27,7 @@ export function LoginPage({ onDone }: { onDone: () => void }) {
 
 	const submit = async (e: React.FormEvent) => {
 		e.preventDefault();
+		if (busy || wrongAddress || !ownerConfigured) return;
 		setBusy(true);
 		setError(null);
 		try {
@@ -44,9 +45,9 @@ export function LoginPage({ onDone }: { onDone: () => void }) {
 		<main className="login-screen">
 			<div className="login-layout">
 				<div className="brand"><BrandMark /><span>Discord <strong>Solo</strong></span></div>
-				<form className="card login-card" onSubmit={submit} aria-label="Masuk">
+				<form className="card login-card" onSubmit={submit} aria-label="Masuk" aria-busy={busy}>
 					<h1>Masuk ke Solo</h1>
-					<p className="muted">Gunakan akun pemilik aplikasi untuk melanjutkan.</p>
+					<p className="muted">Masuk dengan akun pemilik Solo.</p>
 					{wrongAddress && access && (
 						<p className="notice warn" data-testid="access-warning">
 							Alamat ini ({location.origin}) tidak diterima app. Buka {access.open} di browser Dell, atau dari komputer lain lewat SSH tunnel:{" "}
@@ -55,7 +56,7 @@ export function LoginPage({ onDone }: { onDone: () => void }) {
 					)}
 					{!ownerConfigured && <p className="notice warn">Belum ada akun pemilik. Jalankan <code>node scripts/set-owner.js</code> di server.</p>}
 					<label>
-						Email / username
+						Username
 						<input name="username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required maxLength={64} />
 					</label>
 					<div className="password-field">
@@ -68,7 +69,7 @@ export function LoginPage({ onDone }: { onDone: () => void }) {
 							{error}
 						</p>
 					)}
-					<button className="btn primary" type="submit" disabled={busy}>
+					<button className="btn primary" type="submit" disabled={busy || wrongAddress || !ownerConfigured}>
 						{busy ? "Memeriksa…" : <>Masuk <Icon name="arrow" /></>}
 					</button>
 				</form>

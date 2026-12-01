@@ -1,16 +1,23 @@
 // B4 (FIXLIST-2026-11-24): the lead catcher can never flood the SHARED office AI gateway. Real Postgres
 // (discord_solo_test) + the AI stub with gateway-wide failure modes. Every case fails on 2b3d52f.
 import { EventEmitter } from "node:events";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { claudeCompletion } from "../../src/ai/claude-cli.js";
 import { migrate } from "../../src/db/migrate.js";
 import { q } from "../../src/db/pool.js";
 import { Catcher } from "../../src/leads/catcher.js";
 import { ensureLeadFilterSeeded, invalidateLeadFilterCache } from "../../src/leads/filter-store.js";
 import { loadWatch, setWatch, watchInfo } from "../../src/monitor/watch.js";
 import { startAiStub } from "../ai-stub/server.mjs";
+import { seedClaudeFixture, stubClaudeCompletion } from "./claude-fixture.js";
 import { recreateTestDb } from "./test-db.js";
 
 let ai;
+let accountId;
+vi.mock(import("../../src/ai/claude-cli.js"), async (original) => ({
+  ...(await original()),
+  claudeCompletion: vi.fn(),
+}));
 const ingest = new EventEmitter();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Snowflakes made from "now" so a post's own time is real (leads_since compares it).
@@ -45,6 +52,8 @@ beforeAll(async () => {
   await recreateTestDb();
   ai = await startAiStub({ port: 18651 });
   await migrate();
+  vi.mocked(claudeCompletion).mockImplementation(stubClaudeCompletion);
+  accountId = await seedClaudeFixture();
   invalidateLeadFilterCache();
   await ensureLeadFilterSeeded();
   await q("INSERT INTO guild (id, name) VALUES (600, 'Studio Kecil') ON CONFLICT DO NOTHING");
@@ -60,6 +69,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   ai.setMode("ok");
+  await q("UPDATE claude_account SET status = 'active' WHERE id = $1", [accountId]);
   await q("DELETE FROM lead");
   await q("DELETE FROM ai_call");
 });
@@ -190,7 +200,7 @@ describe("B4: gateway errors pause every call (no retry storm) and never burn a 
     catcher.stop();
   });
 
-  it("a refused key (401): the longest pause right away, leads wait (not 'Gagal')", async () => {
+  it("an expired Claude login (401) pauses calls and keeps leads queued", async () => {
     const catcher = new Catcher({ hub: null, ingest, caps: { perHour: 100, perDay: 1000 }, backoff: { baseMs: 1000, maxMs: 60_000 } });
     ai.setMode("auth401");
     for (let i = 0; i < 3; i += 1) await catcher.onMessage(post(`Hiring: Unity dev #${i}, $${400 + i}`));
@@ -201,15 +211,14 @@ describe("B4: gateway errors pause every call (no retry storm) and never burn a 
     expect(rows.every((r) => r.state === "queued")).toBe(true);
     const status = await catcher.status();
     expect(status.breaker).toMatchObject({ code: "auth" });
+    expect((await q("SELECT status FROM claude_account WHERE id = $1", [accountId])).rows[0].status).toBe("expired");
     catcher.stop();
   });
 
-  it("no lead waiting = no /health ping and no AI call at all", async () => {
+  it("makes no AI call when no lead is waiting", async () => {
     const catcher = new Catcher({ hub: null, ingest });
-    const health = ai.healthCalls;
     const calls = chatCalls();
     await drain(catcher, 10);
-    expect(ai.healthCalls).toBe(health);
     expect(chatCalls()).toBe(calls);
     catcher.stop();
   });

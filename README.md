@@ -11,7 +11,7 @@ For local setup with a visible Chrome window, follow the [agent setup guide](AGE
 
 ## Run (Docker, this machine)
 ```
-cp .env.example .env && chmod 600 .env        # fill SOLO_DB_PASSWORD, SOLO_SECRET_KEY (openssl rand -hex 32), AI_*
+cp .env.example .env && chmod 600 .env        # fill SOLO_DB_PASSWORD
 docker compose up -d db
 docker compose build app
 docker compose run --rm -it app node scripts/set-owner.js      # the ONE owner login
@@ -60,9 +60,8 @@ when no Chrome of ours runs. "Stop" in the UI is remembered across restarts.
 ## AI limits (shared office AI): leads + custom AI filters
 Leads are judged only for channels / DMs ticked "leads" in the watch picker (off by default), custom AI filters only on
 the channels / DMs they are assigned to, both only for posts made after the tick, and together at most
-`LEADS_AI_MAX_PER_HOUR` (default 30) / `LEADS_AI_MAX_PER_DAY` (default 200) AI calls; after a gateway error every call
-pauses (1 min doubling to 30 min); a gateway outage never turns leads into "Gagal" (only a post that keeps failing while
-other posts pass is given up after 5 gateway errors). Set both caps to 0 to switch the AI off.
+`LEADS_AI_MAX_PER_HOUR` (default 30) / `LEADS_AI_MAX_PER_DAY` (default 200) AI calls. Transient CLI errors pause calls
+with increasing backoff. Set both caps to 0 to keep new items queued.
 
 ## Export and read limits (account safety)
 "Export semua" exports everything behind one confirm that shows the estimate (reads, files, duration). The dashboard
@@ -92,13 +91,12 @@ Individual conversation, thread listing, or media failures leave a downloadable 
 of missing parts. Use "Lanjutkan" to retry incomplete histories and thread listings. The latest completed ZIP stays downloadable
 while the replacement is being built.
 
-## AI (lead filter) through the office gateway
-```
-cp deploy/discord-solo-ai-tunnel.service ~/.config/systemd/user/ && systemctl --user daemon-reload
-systemctl --user enable --now discord-solo-ai-tunnel          # ssh -L <unix socket>:127.0.0.1:5001 jala
-docker compose exec app node scripts/ai-canary.js             # one synthetic call, nothing stored
-npm run filter:from-jala                                      # copy jala's live lead filter (read-only) into Solo
-```
+## AI with Claude Code
+
+Install Claude Code in the environment that runs Solo and set `CLAUDE_CLI_PATH` if its executable is outside the PATH.
+In **Akun Claude**, sign in with a Claude account. In **Pengaturan → Layanan AI**, select that account for both Leads
+and Filter AI. Messages wait in the queue when the selected account is signed out. Run `node scripts/ai-canary.js
+--custom` with Solo's database and data directory to send one synthetic test message.
 
 ## Run (dev, host)
 ```
@@ -108,7 +106,7 @@ set -a; . ./.env; set +a; export DATABASE_URL=postgres://solo:$SOLO_DB_PASSWORD@
 node scripts/set-owner.js && node src/main.js
 ```
 
-## Tests (never touch a real Discord, never the office AI gateway)
+## Tests against simulated Discord and AI
 On this Dell run each heavy one as `flock /home/diaz/.cache/claude-heavy.lock nice -n 15 <command>` (one at a time).
 The integration and E2E tests use the compose Postgres (127.0.0.1:18611, their own databases); `SOLO_TEST_PG=postgres://
 user:pw@host:port` points them at a throwaway Postgres instead (it needs a database `discord_solo` to connect to).

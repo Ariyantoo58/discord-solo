@@ -186,10 +186,8 @@ export interface AccessHelp {
 }
 
 export interface AiInfo {
-	mode: "office" | "own";
-	office: { configured: boolean; host: string | null; reachable?: boolean };
-	own: { configured: boolean; baseUrl?: string | null; model?: string | null; keyLast4?: string | null };
-	secretKeyConfigured: boolean;
+	mode: "claude";
+	claude: { configured: boolean; accountId: string | null; accounts: { id: string; label: string | null; email: string | null }[] };
 }
 
 export interface FeedItem {

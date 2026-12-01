@@ -13,6 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "patchright";
+import { selectClaudeFixture } from "../ai-stub/client.mjs";
 import { makeChecker } from "../e2e/lib.mjs";
 import {
   APP,
@@ -94,6 +95,8 @@ try {
     await page.waitForSelector('[data-testid="btn-login"]');
     await shot("02-akun-empty");
   }, { critical: true });
+
+  await selectClaudeFixture(page, APP);
 
   // 2 ---------------------------------------------------------------------------------------------------------------
   await check.step("2. B1: connect a FAKE Discord account through the live login (captcha); Discord lands on /quest-home", async () => {

@@ -29,7 +29,7 @@ interface Pick {
 function AiChoices({ id, pick, filters, onLeads, onFilter }: { id: string; pick: Pick; filters: AiFilter[]; onLeads: () => void; onFilter: (f: string) => void }) {
 	return (
 		<span className="ai-choices">
-			<label className="small muted" title="Setiap post baru di sini dinilai oleh filter lead (AI kantor)">
+			<label className="small muted" title="Nilai pesan baru dengan filter Leads">
 				<input type="checkbox" checked={pick.leads} onChange={onLeads} data-testid={`leads-${id}`} /> leads (AI)
 			</label>
 			{filters.map((f) => (
@@ -40,7 +40,7 @@ function AiChoices({ id, pick, filters, onLeads, onFilter }: { id: string; pick:
 			))}
 			{(pick.leads || pick.filters.size > 0) && (
 				<span className="small warn-text" data-testid={`leads-warning-${id}`}>
-					Setiap pesan baru di sini dikirim ke AI kantor (kuota bersama jala).
+					Pesan baru di percakapan ini akan dinilai oleh Claude Code.
 				</span>
 			)}
 		</span>
@@ -82,7 +82,7 @@ function WatchPicker({ onSaved }: { onSaved: () => void }) {
 	const f = filter.trim().toLowerCase();
 	const filters = structure.filters || [];
 
-	// B4: watching never turns the AI on; "leads" and each custom filter are separate, explicit ticks (shared office AI).
+	// Watching and assigning AI filters are separate choices.
 	const toggle = (id: string) =>
 		setSelected((prev) => {
 			const next = new Map(prev);
@@ -141,12 +141,12 @@ function WatchPicker({ onSaved }: { onSaved: () => void }) {
 			<div className="row gap wrap watch-search">
 				<div className="search-field"><Icon name="search" /><input type="search" placeholder="Cari server, channel, atau DM" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Cari server atau channel" /></div>
 				<button className="btn primary" type="button" onClick={save} disabled={busy} data-testid="watch-save">
-					Simpan ({selected.size})
+					{busy ? "Menyimpan…" : `Simpan pantauan (${selected.size})`}
 				</button>
 			</div>
 			{msg && <p className="notice bad small" role="alert">{msg}</p>}
 			<p className="hint small" data-testid="leads-hint">
-				Percakapan yang dipilih tampil di “Dipantau saja” dan diprioritaskan saat menyusul pesan. Aktifkan leads atau filter hanya untuk percakapan yang ingin dinilai AI.
+				Pilih percakapan untuk dipantau. Centang Leads atau nama filter pada percakapan yang ingin dinilai Claude.
 				{filters.length === 0 && <> Buat aturan baru di <a href="#/filter">Filter AI</a>.</>}
 			</p>
 			<ul className="tree">
@@ -208,7 +208,7 @@ function WatchPicker({ onSaved }: { onSaved: () => void }) {
 
 type Kind = "" | "dm" | "watched";
 
-export function LivePage({ status }: { status: Status | null }) {
+export function LivePage({ status, openWatch = false }: { status: Status | null; openWatch?: boolean }) {
 	const [items, setItems] = useState<FeedItem[]>([]);
 	const [kind, setKind] = useState<Kind>("");
 	const [guildId, setGuildId] = useState("");
@@ -217,7 +217,7 @@ export function LivePage({ status }: { status: Status | null }) {
 	const [loading, setLoading] = useState(false);
 	const [feedError, setFeedError] = useState<string | null>(null);
 	const [more, setMore] = useState(true);
-	const [showPicker, setShowPicker] = useState(false);
+	const [showPicker, setShowPicker] = useState(openWatch);
 	const pending = useRef<FeedItem[]>([]);
 	// a thread looked up after its first message was pushed: its names / "dipantau" for rows that arrive afterwards too
 	const patches = useRef<Map<string, Partial<FeedItem>>>(new Map());
@@ -225,6 +225,9 @@ export function LivePage({ status }: { status: Status | null }) {
 	// and messages pushed while it was on its way are kept when they are newer than its first row
 	const loadSeq = useRef(0);
 	const pushedSince = useRef<FeedItem[]>([]);
+	useEffect(() => {
+		if (openWatch) setShowPicker(true);
+	}, [openWatch]);
 
 	const loadStructure = useCallback(() => {
 		api<Structure>("/structure", { background: true })
@@ -342,10 +345,10 @@ export function LivePage({ status }: { status: Status | null }) {
 	return (
 		<div className="stack">
 			<section className="card live-controls">
-				<div className="row between wrap">
+				<div className="row between wrap section-toolbar">
 					<SectionHeading icon="live" title="Sumber pesan" />
-					<button className={`btn ${showPicker ? "soft" : ""}`} type="button" aria-expanded={showPicker} onClick={() => setShowPicker((v) => !v)} data-testid="btn-watch">
-						<Icon name="settings" /> {showPicker ? "Tutup pilihan" : "Pilih yang dipantau"} <span className="tag">{status?.counts.watched ?? 0}</span>
+					<button className={`btn ${showPicker ? "soft" : "primary"}`} type="button" aria-expanded={showPicker} onClick={() => setShowPicker((v) => !v)} data-testid="btn-watch">
+						<Icon name={showPicker ? "close" : "settings"} /> {showPicker ? "Tutup pilihan" : "Atur pantauan"}
 					</button>
 				</div>
 				<div className="row gap wrap live-toolbar">
@@ -398,14 +401,14 @@ export function LivePage({ status }: { status: Status | null }) {
 				</div>
 				<p className="hint" data-testid="live-scope">
 					{storeAll
-						? "Menampilkan pesan dari DM, channel, thread, dan post forum."
-						: "Hanya DM dan channel yang dipantau yang disimpan."}
+						? `${status?.counts.watched ?? 0} percakapan dipantau.`
+						: "Solo menyimpan DM dan channel yang dipantau."}
 					{big?.enabled && big.bigServers > 0 ? ` Server besar: ${big.subscribed} dari ${big.targets} sudah terbuka.` : ""}
 					{big && !big.enabled ? " Server besar: hanya yang punya channel dipantau (Pengaturan)." : ""}
 				</p>
 				{status && status.connection.state !== "connected" && (
 					<p className="notice warn small">
-						Pantauan tidak tersambung ({connectionLabel(status.connection)}): pesan baru belum masuk; disusul otomatis begitu tersambung lagi.
+						{connectionLabel(status.connection)}. Pesan baru akan disusul setelah Discord tersambung. <a href="#/akun">Periksa akun Discord</a>
 					</p>
 				)}
 				{storage && storage.state !== "ok" && (
@@ -429,7 +432,14 @@ export function LivePage({ status }: { status: Status | null }) {
 				<SectionHeading icon="chat" title="Pesan terbaru" />
 				{feedError && <p className="notice bad" role="alert">{feedError} <button className="text-button" type="button" onClick={() => void load()}>Coba lagi</button></p>}
 				{items.length === 0 && (loading ? <p className="muted" role="status">Memuat pesan…</p> : !feedError && (
-					<EmptyState icon="chat" title="Belum ada pesan di tampilan ini">Pesan yang sesuai akan muncul di sini.</EmptyState>
+					<EmptyState icon="chat" title="Belum ada pesan di tampilan ini"
+						action={(kind || guildId || channelId) && <button className="btn" type="button" onClick={() => {
+							setKind("");
+							setGuildId("");
+							setChannelId("");
+						}}>Tampilkan semua pesan</button>}>
+						{kind || guildId || channelId ? "Coba tampilkan semua sumber pesan." : "Pesan masuk akan muncul saat pantauan Discord berjalan."}
+					</EmptyState>
 				))}
 				<ul className="feed" data-testid="feed">
 					{items.map((item) => (
@@ -460,10 +470,10 @@ export function LivePage({ status }: { status: Status | null }) {
 								</div>
 								{item.content && <div className="feed-content">{item.content}</div>}
 								{(item.attachments.length > 0 || item.embeds > 0 || item.forwarded) && (
-									<div className="muted small">
-										{item.attachments.length > 0 && `📎 ${item.attachments.map((a) => a.name).join(", ")} `}
-										{item.embeds > 0 && `· ${item.embeds} embed `}
-										{item.forwarded && "· diteruskan"}
+									<div className="feed-attachments muted small">
+										{item.attachments.length > 0 && <span><Icon name="paperclip" /> {item.attachments.map((a) => a.name).join(", ")}</span>}
+										{item.embeds > 0 && <span>{item.embeds} sematan</span>}
+										{item.forwarded && <span>Diteruskan</span>}
 									</div>
 								)}
 							</div>
