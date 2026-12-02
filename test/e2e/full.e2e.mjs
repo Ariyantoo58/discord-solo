@@ -339,7 +339,7 @@ async function main() {
 
   await check.step("leads: mark contacted", async () => {
     await page.locator('[data-testid="lead-contacted"]').first().click();
-    await waitFor(async () => (await page.locator('[data-testid="lead"]').first().textContent()).includes("sudah dihubungi"), { label: "status chip" });
+    await waitFor(async () => (await page.locator('[data-testid="lead"]').first().textContent()).includes("contacted"), { label: "status chip" });
   });
 
   await check.step("leads: a supply-side post is rejected", async () => {
@@ -386,7 +386,7 @@ async function main() {
     if ((await hit.locator('[data-testid="filter-hit-name"]').textContent()).trim() !== "Minta harga") throw new Error("the hit does not name its filter");
     await shot(page, "07c-filter-hit");
     await hit.locator('[data-testid="hit-handled"]').click();
-    await waitFor(async () => (await hit.textContent()).includes("sudah ditangani"), { label: "handled chip" });
+    await waitFor(async () => (await hit.textContent()).includes("handled"), { label: "handled chip" });
     const call = ai.calls.findLast((c) => c.payload?.response_format?.json_schema?.name === "custom_filter")?.payload;
     if (!call?.response_format?.json_schema?.strict) throw new Error("custom filter call without a strict schema");
     const unmatched = (await api(`/filter-hits?view=unmatched&filterId=${filter.id}`)).items;
@@ -427,7 +427,7 @@ async function main() {
     const calls = await page.textContent('[data-testid="estimate-calls"]');
     const time = await page.textContent('[data-testid="estimate-duration"]');
     const uncertainty = await page.textContent('[data-testid="estimate-unknown"]');
-    if (!/permintaan baca ke Discord/.test(calls) || !/Perkiraan minimum/.test(time) || !/per jam/.test(time) || !/thread dan post forum/.test(uncertainty)) {
+    if (!/Discord read requests/.test(calls) || !/Minimum Discord read time/.test(time) || !/per hour/.test(time) || !/threads and forum posts/.test(uncertainty)) {
       throw new Error(`estimate text: ${calls} | ${time} | ${uncertainty}`);
     }
     await shot(page, "09-export-all-confirm");

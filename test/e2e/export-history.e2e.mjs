@@ -526,10 +526,10 @@ try {
   app.exporter.kick();
   await waitFor(() => held.has("slow") && hits.has("fast"), { label: "slow and fast CDN responses" });
   const slowStarted = Date.now();
-  await card.getByTestId("export-media-counts").filter({ hasText: /Media [1-9][\d.]* selesai, [1-9][\d.]* tersisa/ }).waitFor({ timeout: 5000 });
+  await card.getByTestId("export-media-counts").filter({ hasText: /Media [1-9][\d,]* complete, [1-9][\d,]* remaining/ }).waitFor({ timeout: 5000 });
   const lag = Date.now() - slowStarted;
   await dashboard.reload();
-  await card.getByTestId("export-media-counts").filter({ hasText: /[1-9][\d.]* tersisa/ }).waitFor({ timeout: 5000 });
+  await card.getByTestId("export-media-counts").filter({ hasText: /[1-9][\d,]* remaining/ }).waitFor({ timeout: 5000 });
   await sleep(Math.max(0, 10_250 - (Date.now() - slowStarted)));
   send(held.get("slow"), "slow");
   const prior = await waitFor(async () => {

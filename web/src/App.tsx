@@ -1,27 +1,30 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errorText, onUnauthorized } from "./api";
-import { BrandMark, Icon, type IconName } from "./components/Ui";
+import { api, errorMessage, onUnauthorized } from "./api";
+import { BrandMark, Icon, type IconName, LanguagePicker } from "./components/Ui";
 import { connectionLabel, STATE_TONE } from "./format";
+import { message, t, text, type LocalizedMessage, type UiText, useLanguage } from "./i18n";
 import { AccountPage } from "./pages/Account";
 import { ClaudeAccountsPage } from "./pages/ClaudeAccounts";
 import { ExportPage } from "./pages/Export";
 import { FiltersPage } from "./pages/Filters";
+import { GuidePage } from "./pages/Guide";
 import { LeadsPage } from "./pages/Leads";
 import { LivePage } from "./pages/Live";
 import { LoginPage } from "./pages/Login";
 import { SettingsPage } from "./pages/Settings";
 import type { Snapshot, Status } from "./types";
 import { socket } from "./ws";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 const TABS = [
-	{ id: "akun", group: "Discord", label: "Akun", title: "Akun Discord", icon: "account", description: "Kelola koneksi Discord dan periksa kondisi pantauan." },
-	{ id: "live", group: "Discord", label: "Live", title: "Pantauan live", icon: "live", description: "Baca pesan terbaru dan pilih percakapan yang ingin dipantau." },
-	{ id: "export", group: "Discord", label: "Export", title: "Export percakapan", icon: "export", description: "Simpan percakapan Discord sebagai arsip ZIP yang bisa dibuka offline." },
-	{ id: "leads", group: "AI", label: "Leads", title: "Leads", icon: "leads", description: "Tinjau peluang dari channel dan DM yang dipantau." },
-	{ id: "filter", group: "AI", label: "Filter AI", title: "Filter AI", icon: "filter", description: "Tandai pesan yang sesuai dengan aturan yang kamu buat." },
-	{ id: "akun-claude", group: "AI", label: "Akun Claude", title: "Akun Claude", icon: "lock", description: "Hubungkan akun Claude dan periksa profil yang dipakai untuk penilaian AI." },
-	{ id: "pengaturan", group: "", label: "Pengaturan", title: "Pengaturan", icon: "settings", description: "Atur layanan AI, pantauan Discord, dan sesi pemilik Solo." },
-] as const satisfies readonly { id: string; group: string; label: string; title: string; icon: IconName; description: string }[];
+	{ id: "akun", group: "Discord", label: message("Account", "Akun"), title: message("Discord account", "Akun Discord"), icon: "account", description: message("Manage your Discord connection and check monitoring status.", "Kelola koneksi Discord dan periksa kondisi pantauan.") },
+	{ id: "live", group: "Discord", label: message("Live", "Live"), title: message("Live monitoring", "Pantauan live"), icon: "live", description: message("Read recent messages and choose conversations to watch.", "Baca pesan terbaru dan pilih percakapan yang ingin dipantau.") },
+	{ id: "export", group: "Discord", label: message("Export", "Export"), title: message("Export conversations", "Export percakapan"), icon: "export", description: message("Save Discord conversations as a ZIP archive you can open offline.", "Simpan percakapan Discord sebagai arsip ZIP yang bisa dibuka offline.") },
+	{ id: "leads", group: "AI", label: message("Leads", "Leads"), title: message("Leads", "Leads"), icon: "leads", description: message("Review opportunities from watched channels and DMs.", "Tinjau peluang dari channel dan DM yang dipantau.") },
+	{ id: "filter", group: "AI", label: message("AI Filters", "Filter AI"), title: message("AI Filters", "Filter AI"), icon: "filter", description: message("Flag messages that match rules you create.", "Tandai pesan yang sesuai dengan aturan yang kamu buat.") },
+	{ id: "akun-claude", group: "AI", label: message("Claude Accounts", "Akun Claude"), title: message("Claude Accounts", "Akun Claude"), icon: "lock", description: message("Connect Claude accounts and check which profiles are available for AI.", "Hubungkan akun Claude dan periksa profil yang dipakai untuk penilaian AI.") },
+	{ id: "pengaturan", group: "", label: message("Settings", "Pengaturan"), title: message("Settings", "Pengaturan"), icon: "settings", description: message("Manage AI, Discord monitoring, and your Solo session.", "Atur layanan AI, pantauan Discord, dan sesi pemilik Solo.") },
+	{ id: "panduan", group: "", label: message("Guide", "Panduan"), title: message("User guide", "Panduan pengguna"), icon: "guide", description: "" },
+] as const satisfies readonly { id: string; group: string; label: UiText; title: UiText; icon: IconName; description: UiText }[];
 type TabId = (typeof TABS)[number]["id"];
 
 const routeFromHash = (): { tab: TabId; watch: boolean } => {
@@ -31,12 +34,13 @@ const routeFromHash = (): { tab: TabId; watch: boolean } => {
 };
 
 export function App() {
+	const language = useLanguage();
 	const [authed, setAuthed] = useState<boolean | null>(null);
 	const [route, setRoute] = useState(routeFromHash);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const { tab } = route;
 	const [status, setStatus] = useState<Status | null>(null);
-	const [statusError, setStatusError] = useState<string | null>(null);
+	const [statusError, setStatusError] = useState<LocalizedMessage | null>(null);
 	const [wsUp, setWsUp] = useState(false);
 	const content = useRef<HTMLElement>(null);
 	const menuButton = useRef<HTMLButtonElement>(null);
@@ -47,7 +51,7 @@ export function App() {
 			setStatus(await api<Status>("/status", { background }));
 			setStatusError(null);
 		} catch (error) {
-			setStatusError(errorText(error));
+			setStatusError(errorMessage(error));
 		}
 	}, []);
 
@@ -70,8 +74,9 @@ export function App() {
 	}, []);
 
 	useEffect(() => {
-		document.title = authed ? `${activeTab.title} · Discord Solo` : "Discord Solo";
-	}, [activeTab.title, authed]);
+		document.documentElement.lang = language;
+		document.title = authed ? `${text(activeTab.title)} · Discord Solo` : "Discord Solo";
+	}, [activeTab.title, authed, language]);
 
 	useEffect(() => {
 		if (!authed) {
@@ -100,15 +105,15 @@ export function App() {
 		};
 	}, [authed, refreshStatus]);
 
-	if (authed === null) return <div className="boot" role="status"><BrandMark />Memuat Discord Solo…</div>;
+	if (authed === null) return <div className="boot" role="status"><BrandMark />{t("Loading Discord Solo…", "Memuat Discord Solo…")}</div>;
 	if (!authed) return <LoginPage onDone={() => setAuthed(true)} />;
 
 	const state = status?.connection.state || "stopped";
 	const serverOffline = Boolean(!wsUp && status);
-	const connectionText = serverOffline ? "Koneksi live offline" : status ? connectionLabel(status.connection) : "Memeriksa koneksi";
+	const connectionText = serverOffline ? t("Live connection offline", "Koneksi live offline") : status ? connectionLabel(status.connection) : t("Checking connection", "Memeriksa koneksi");
 	return (
 		<div className="shell">
-			<a className="skip-link" href="#content" onClick={(event) => { event.preventDefault(); content.current?.focus(); }}>Langsung ke konten</a>
+			<a className="skip-link" href="#content" onClick={(event) => { event.preventDefault(); content.current?.focus(); }}>{t("Skip to content", "Langsung ke konten")}</a>
 			<aside className="sidebar" onKeyDown={(event) => {
 				if (event.key === "Escape" && menuOpen) {
 					setMenuOpen(false);
@@ -118,7 +123,7 @@ export function App() {
 				<div className="sidebar-top">
 					<a className="brand" href="#/akun"><BrandMark /><span>Discord <strong>Solo</strong></span></a>
 					<div className="sidebar-controls">
-						{status?.app.testMode && <span className="tag warn workspace-test">Mode uji</span>}
+						{status?.app.testMode && <span className="tag warn workspace-test">{t("Test mode", "Mode uji")}</span>}
 						<button className="nav-toggle" ref={menuButton} type="button" aria-expanded={menuOpen} aria-controls="workspace-menu" onClick={() => setMenuOpen((open) => !open)}>
 							<Icon name={menuOpen ? "close" : "menu"} /> Menu
 						</button>
@@ -134,9 +139,10 @@ export function App() {
 										setMenuOpen(false);
 										if (t.id === tab) content.current?.focus({ preventScroll: true });
 									}}>
-									<Icon name={t.icon} /><span>{t.label}</span>
+									<Icon name={t.icon} /><span>{text(t.label)}</span>
 								</a>
 							))}
+							{!group && <LanguagePicker />}
 						</div>
 					))}
 				</nav>
@@ -144,17 +150,17 @@ export function App() {
 			<main className="content" id="content" ref={content} tabIndex={-1}>
 				<header className="page-heading">
 					<div>
-						<h1>{activeTab.title}</h1>
-						<p>{activeTab.description}</p>
+						<h1>{text(activeTab.title)}</h1>
+						{activeTab.description && <p>{text(activeTab.description)}</p>}
 					</div>
-					<a href="#/akun" className={`pill connection-indicator ${serverOffline ? "warn" : STATE_TONE[state] || "idle"}`} aria-label={`Status koneksi: ${connectionText}`} data-testid="conn-pill" data-state={state}>
+					<a href="#/akun" className={`pill connection-indicator ${serverOffline ? "warn" : STATE_TONE[state] || "idle"}`} aria-label={t("Connection status: {0}", "Status koneksi: {0}", connectionText)} data-testid="conn-pill" data-state={state}>
 						<span className="dot" />
 						{!serverOffline && <span className="connection-service">Discord</span>}
 						{connectionText}
 					</a>
 				</header>
 				{statusError && <p className="notice bad" role="alert">
-					Status Solo gagal dimuat. {statusError} <button className="text-button" type="button" onClick={() => void refreshStatus(false)}>Coba lagi</button>
+					{t("Could not load Solo status. ", "Status Solo gagal dimuat. ")}{text(statusError)} <button className="text-button" type="button" onClick={() => void refreshStatus(false)}>{t("Try again", "Coba lagi")}</button>
 				</p>}
 				{tab === "akun" && <AccountPage status={status} refresh={refreshStatus} />}
 				{tab === "live" && <LivePage status={status} openWatch={route.watch} />}
@@ -163,6 +169,7 @@ export function App() {
 				{tab === "filter" && <FiltersPage status={status} />}
 				{tab === "akun-claude" && <ClaudeAccountsPage selectedAccountId={status?.ai.claude.accountId} />}
 				{tab === "pengaturan" && <SettingsPage status={status} onLoggedOut={() => setAuthed(false)} refresh={refreshStatus} />}
+				{tab === "panduan" && <GuidePage />}
 			</main>
 		</div>
 	);
