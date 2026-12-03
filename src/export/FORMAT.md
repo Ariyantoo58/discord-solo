@@ -1,8 +1,9 @@
 # Archive format `discord-solo-archive/1`
 
-The export ZIP unpacks to one folder. Opening `index.html` from disk (file://) must work with NO network at all and no
-server. Browsers block `fetch()`/XHR on file://, so all data the viewer reads is plain JS files loaded with `<script>`
-tags (JSONP style). Everything under `json/` is for machines; the viewer never reads it.
+The export ZIP contains one top-level directory with the same name as the download filename without `.zip`.
+All paths below are relative to that directory. Opening `index.html` from disk (file://) works offline. Browsers
+block `fetch()` and XHR on file://, so the viewer loads its data as JavaScript files through `<script>` tags.
+The `json/` directory provides raw data for other programs.
 
 ```
 index.html                     the viewer page (copied verbatim from src/export/viewer/index.html)

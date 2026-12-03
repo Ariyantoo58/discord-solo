@@ -1,7 +1,6 @@
 import { api, errorMessage } from "../api";
 import { EmptyState, Icon, SectionHeading } from "../components/Ui";
 import { fmtTime } from "../format";
-import { message, t, text, type LocalizedMessage } from "../i18n";
 import type { AiFilter, FilterHit, Status } from "../types";
 import { socket } from "../ws";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -19,30 +18,30 @@ interface Counts {
 	failed: number;
 }
 
-const VIEWS: [View, LocalizedMessage][] = [
-	["matched", message("Matches", "Cocok")],
-	["unmatched", message("Non-matches", "Tidak cocok")],
-	["pending", message("Queued", "Antrian")],
-	["failed", message("Failed", "Gagal")],
+const VIEWS: [View, string][] = [
+	["matched", "Matches"],
+	["unmatched", "Non-matches"],
+	["pending", "Queued"],
+	["failed", "Failed"],
 ];
 
-const CODE_TEXT: Record<string, LocalizedMessage> = {
-	ai_not_configured: message("AI is disconnected", "AI belum tersambung"),
-	ai_unreachable: message("Waiting for the AI service", "Layanan AI tidak terjangkau, menunggu"),
-	ai_quota: message("Waiting for the AI quota to reset", "Kuota AI habis, menunggu kuota"),
-	ai_paused: message("AI review paused after an error", "Layanan AI bermasalah, penilaian dijeda"),
-	filter_disabled: message("Filter disabled or deleted", "Filter dimatikan / dihapus"),
-	timeout: message("AI request timed out", "AI kelamaan"),
-	http_5xx: message("AI error", "AI error"),
-	schema_violation: message("Unexpected AI response format", "Jawaban AI tidak sesuai format"),
-	parse_error: message("AI response is not JSON", "Jawaban AI bukan JSON"),
+const CODE_TEXT: Record<string, string> = {
+	ai_not_configured: "AI is disconnected",
+	ai_unreachable: "Waiting for the AI service",
+	ai_quota: "Waiting for the AI quota to reset",
+	ai_paused: "AI review paused after an error",
+	filter_disabled: "Filter disabled or deleted",
+	timeout: "AI request timed out",
+	http_5xx: "AI error",
+	schema_violation: "Unexpected AI response format",
+	parse_error: "AI response is not JSON",
 };
 
 function FilterForm({ initial, onSaved, onCancel }: { initial?: AiFilter; onSaved: () => void; onCancel: () => void }) {
 	const [name, setName] = useState(initial?.name || "");
 	const [instruction, setInstruction] = useState(initial?.instruction || "");
 	const [enabled, setEnabled] = useState(initial?.enabled !== false);
-	const [msg, setMsg] = useState<LocalizedMessage | null>(null);
+	const [msg, setMsg] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const save = async (e: React.FormEvent) => {
 		e.preventDefault();
@@ -59,32 +58,32 @@ function FilterForm({ initial, onSaved, onCancel }: { initial?: AiFilter; onSave
 		}
 	};
 	return (
-		<form className="form filter-form" onSubmit={save} aria-label={initial ? t("Edit filter", "Ubah filter") : t("New filter", "Filter baru")} aria-busy={busy} data-testid={initial ? `filter-form-${initial.id}` : "filter-form-new"}>
+		<form className="form filter-form" onSubmit={save} aria-label={initial ? "Edit filter" : "New filter"} aria-busy={busy} data-testid={initial ? `filter-form-${initial.id}` : "filter-form-new"}>
 			<label>
-				{t("Name", "Nama")}
-				<input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder={t("e.g. Pricing requests", "mis. Minta harga")} data-testid="filter-name" required />
+				Name
+				<input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder={"e.g. Pricing requests"} data-testid="filter-name" required />
 			</label>
 			<label>
-				{t("Search instructions", "Instruksi pencarian")}
+				Search instructions
 				<textarea
 					value={instruction}
 					onChange={(e) => setInstruction(e.target.value)}
 					maxLength={2000}
 					rows={3}
-					placeholder={t("e.g. Messages asking for a price or quote", "mis. pesan yang minta harga atau penawaran")}
+					placeholder={"e.g. Messages asking for a price or quote"}
 					data-testid="filter-instruction"
 					required
 				/>
 			</label>
 			<label>
-				<input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />{t(" Enabled", " Aktif")}
+				<input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />{" Enabled"}
 			</label>
-			{msg && <p className="notice bad small" role="alert">{text(msg)}</p>}
+			{msg && <p className="notice bad small" role="alert">{msg}</p>}
 			<div className="row gap wrap form-actions">
 				<button className="btn primary" type="submit" disabled={busy} data-testid="filter-save">
-					{busy ? t("Saving…", "Menyimpan…") : initial ? t("Save", "Simpan") : t("Create filter", "Buat filter")}
+					{busy ? "Saving…" : initial ? "Save" : "Create filter"}
 				</button>
-				<button className="btn ghost" type="button" disabled={busy} onClick={onCancel}>{t("Cancel", "Batal")}</button>
+				<button className="btn ghost" type="button" disabled={busy} onClick={onCancel}>Cancel</button>
 			</div>
 		</form>
 	);
@@ -98,11 +97,11 @@ function NewFilterDialog({ onSaved, onClose }: { onSaved: () => void; onClose: (
 		return () => element?.close();
 	}, []);
 	return (
-		<dialog className="modal filter-dialog" aria-label={t("Create filter", "Buat filter")} ref={dialog} onCancel={(event) => {
+		<dialog className="modal filter-dialog" aria-label={"Create filter"} ref={dialog} onCancel={(event) => {
 			event.preventDefault();
 			onClose();
 		}}>
-			<SectionHeading icon="plus" title={t("Create filter", "Buat filter")}>{t("Describe the messages you want to find.", "Tulis ciri pesan yang ingin kamu temukan.")}</SectionHeading>
+			<SectionHeading icon="plus" title={"Create filter"}>Describe the messages you want to find.</SectionHeading>
 			<FilterForm onSaved={onSaved} onCancel={onClose} />
 		</dialog>
 	);
@@ -110,7 +109,7 @@ function NewFilterDialog({ onSaved, onClose }: { onSaved: () => void; onClose: (
 
 function HitCard({ hit, onUpdate }: { hit: FilterHit; onUpdate: (h: FilterHit) => void }) {
 	const [open, setOpen] = useState(false);
-	const [error, setError] = useState<LocalizedMessage | null>(null);
+	const [error, setError] = useState<string | null>(null);
 	const setStatus = async (status: FilterHit["status"]) => {
 		try {
 			onUpdate(await api<FilterHit>(`/filter-hits/${hit.id}/status`, { method: "POST", body: { status } }));
@@ -130,41 +129,41 @@ function HitCard({ hit, onUpdate }: { hit: FilterHit; onUpdate: (h: FilterHit) =
 					<span className="tag ok" data-testid="filter-hit-name">
 						{hit.filter_name}
 					</span>
-					{hit.state === "judged" && !hit.matched && <span className="tag">{t("no match", "tidak cocok")}</span>}
+					{hit.state === "judged" && !hit.matched && <span className="tag">no match</span>}
 					{hit.state !== "judged" && <span className="tag">{hit.state === "failed" ? "gagal" : "antri"}</span>}
-					{hit.status !== "new" && <span className="tag ok">{hit.status === "handled" ? t("handled", "sudah ditangani") : t("ignored", "diabaikan")}</span>}
+					{hit.status !== "new" && <span className="tag ok">{hit.status === "handled" ? "handled" : "ignored"}</span>}
 			</div>
 			{hit.reason && <p className="lead-reason">{hit.reason}</p>}
-			{hit.error_code && hit.state !== "judged" && <p className="notice warn small">{text(CODE_TEXT[hit.error_code]) || hit.error_code}</p>}
+			{hit.error_code && hit.state !== "judged" && <p className="notice warn small">{CODE_TEXT[hit.error_code] || hit.error_code}</p>}
 			{open && <pre className="lead-body">{hit.body}</pre>}
-			{error && <p className="notice bad small">{text(error)}</p>}
+			{error && <p className="notice bad small">{error}</p>}
 			<div className="row gap wrap result-actions">
 				<button className="btn ghost small" type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-					{open ? t("Hide message", "Tutup isi") : t("View message", "Lihat isi")}
+					{open ? "Hide message" : "View message"}
 				</button>
 				{hit.url && (
 					<a className="btn ghost small" href={hit.url} target="_blank" rel="noopener noreferrer">
-						<Icon name="external" />{t(" Open in Discord", " Buka di Discord")}
+						<Icon name="external" />{" Open in Discord"}
 					</a>
 				)}
 				{hit.status !== "handled" && (
 					<button className="btn small" type="button" onClick={() => setStatus("handled")} data-testid="hit-handled">
-						{t("Mark handled", "Sudah ditangani")}
+						Mark handled
 					</button>
 				)}
 				{hit.status !== "ignored" && (
 					<button className="btn ghost small" type="button" onClick={() => setStatus("ignored")} data-testid="hit-ignore">
-						{t("Ignore", "Abaikan")}
+						Ignore
 					</button>
 				)}
 				{hit.status !== "new" && (
 					<button className="btn ghost small" type="button" onClick={() => setStatus("new")}>
-						{t("Restore", "Kembalikan")}
+						Restore
 					</button>
 				)}
 				{hit.state === "failed" && (
 					<button className="btn ghost small" type="button" onClick={() => api(`/filter-hits/${hit.id}/retry`, { method: "POST" }).catch((e) => setError(errorMessage(e)))}>
-						{t("Try again", "Coba lagi")}
+						Try again
 					</button>
 				)}
 			</div>
@@ -182,10 +181,10 @@ export function FiltersPage({ status }: { status: Status | null }) {
 	const [statusFilter, setStatusFilter] = useState<"" | FilterHit["status"]>("");
 	const [hits, setHits] = useState<FilterHit[]>([]);
 	const [counts, setCounts] = useState<Counts | null>(null);
-	const [error, setError] = useState<LocalizedMessage | null>(null);
+	const [error, setError] = useState<string | null>(null);
 	const [filtersLoading, setFiltersLoading] = useState(true);
-	const [filtersError, setFiltersError] = useState<LocalizedMessage | null>(null);
-	const [hitsError, setHitsError] = useState<LocalizedMessage | null>(null);
+	const [filtersError, setFiltersError] = useState<string | null>(null);
+	const [hitsError, setHitsError] = useState<string | null>(null);
 
 	const loadFilters = useCallback(async () => {
 		try {
@@ -234,7 +233,7 @@ export function FiltersPage({ status }: { status: Status | null }) {
 	}, [loadHits, loadFilters]);
 
 	const remove = async (f: AiFilter) => {
-		if (!confirm(t("Delete filter \"{0}\" and its results?", "Hapus filter \"{0}\"? Hasilnya ikut terhapus.", f.name))) return;
+		if (!confirm(`Delete filter "${f.name}" and its results?`)) return;
 		setError(null);
 		try {
 			await api(`/ai-filters/${f.id}`, { method: "DELETE" });
@@ -251,19 +250,19 @@ export function FiltersPage({ status }: { status: Status | null }) {
 		<div className="stack">
 			<section className="card filter-library">
 				<div className="row between wrap section-toolbar">
-					<SectionHeading icon="filter" title={t("Saved filters", "Filter tersimpan")} />
+					<SectionHeading icon="filter" title={"Saved filters"} />
 					<div className="row gap wrap">
-						{filters.length > 0 && <a className="btn" href="#/live?watch=1"><Icon name="settings" />{t(" Manage assignments", " Atur penempatan")}</a>}
+						{filters.length > 0 && <a className="btn" href="#/live?watch=1"><Icon name="settings" />{" Manage assignments"}</a>}
 						<button className="btn primary" type="button" data-testid="btn-new-filter" onClick={() => { setCreated(false); setCreating(true); }}>
-							<Icon name="plus" />{t(" Create filter", " Buat filter")}
+							<Icon name="plus" />{" Create filter"}
 						</button>
 					</div>
 				</div>
-				{created && <p className="notice ok small" role="status">{t("Filter created. ", "Filter dibuat. ")}<a href="#/live?watch=1">{t("Assign to conversations", "Pasang di percakapan")}</a>.</p>}
-				{error && <p className="notice bad small" role="alert">{text(error)}</p>}
-				{filtersError && <p className="notice bad small" role="alert">{text(filtersError)} <button className="text-button" type="button" onClick={() => void loadFilters()}>{t("Try again", "Coba lagi")}</button></p>}
-				{filters.length === 0 && (filtersLoading ? <p className="muted" role="status">{t("Loading filters…", "Memuat filter…")}</p> : !filtersError && (
-					<EmptyState icon="filter" title={t("No filters yet", "Belum ada filter")}>{t("Create a filter to flag matching messages.", "Buat filter untuk mulai menandai pesan yang sesuai.")}</EmptyState>
+				{created && <p className="notice ok small" role="status">{"Filter created. "}<a href="#/live?watch=1">Assign to conversations</a>.</p>}
+				{error && <p className="notice bad small" role="alert">{error}</p>}
+				{filtersError && <p className="notice bad small" role="alert">{filtersError} <button className="text-button" type="button" onClick={() => void loadFilters()}>Try again</button></p>}
+				{filters.length === 0 && (filtersLoading ? <p className="muted" role="status">Loading filters…</p> : !filtersError && (
+					<EmptyState icon="filter" title={"No filters yet"}>Create a filter to flag matching messages.</EmptyState>
 				))}
 				<ul className="list filter-list" data-testid="filters">
 					{filters.map((f) => (
@@ -280,18 +279,18 @@ export function FiltersPage({ status }: { status: Status | null }) {
 							) : (
 								<div className="filter-row">
 									<div className="filter-row-text">
-										<span className="strong">{f.name}</span> {!f.enabled && <span className="tag">{t("disabled", "mati")}</span>}
+										<span className="strong">{f.name}</span> {!f.enabled && <span className="tag">disabled</span>}
 										<div className="small">{f.instruction}</div>
 										<div className="muted small filter-placement">
-											{f.channels ? t("Conversations: {0}", "{0} percakapan", f.channels) : t("Unassigned", "Belum dipasang")}{f.new_hits ? t(" · New matches: {0}", " · {0} cocok baru", f.new_hits) : ""}
+											{f.channels ? `Conversations: ${f.channels}` : "Unassigned"}{f.new_hits ? ` · New matches: ${f.new_hits}` : ""}
 										</div>
 									</div>
 									<div className="row gap">
 										<button className="btn ghost small" type="button" onClick={() => setEditing(f.id)}>
-											{t("Edit", "Ubah")}
+											Edit
 										</button>
 										<button className="btn ghost small" type="button" onClick={() => remove(f)}>
-											{t("Delete", "Hapus")}
+											Delete
 										</button>
 									</div>
 								</div>
@@ -302,37 +301,37 @@ export function FiltersPage({ status }: { status: Status | null }) {
 			</section>
 			<section className="card">
 				<div className="row between wrap section-toolbar">
-					<SectionHeading icon="chat" title={t("Filter results", "Hasil filter")} />
-					{status?.ai.claude.configured && <p className="source-line small"><span className="dot" />{t(" AI source · Local Claude Code", " Sumber AI · Claude Code lokal")}</p>}
+					<SectionHeading icon="chat" title={"Filter results"} />
+					{status?.ai.claude.configured && <p className="source-line small"><span className="dot" />{" AI source · Local Claude Code"}</p>}
 				</div>
-				{status && !status.ai.claude.configured && <p className="notice warn">{t("Sign in to Claude Code to use AI. ", "Sumber Claude Code lokal perlu login. ")}<a href="#/akun-claude">{t("Open Claude Accounts", "Buka Akun Claude")}</a></p>}
-				{quota && <p className="muted small quota">{t("AI quota shared with Leads · ", "Kuota AI bersama Leads · ")}{quota.hour.used}/{quota.hour.cap}{t(" per hour · ", " per jam · ")}{quota.day.used}/{quota.day.cap}{t(" per 24 hours", " per 24 jam")}</p>}
+				{status && !status.ai.claude.configured && <p className="notice warn">{"Sign in to Claude Code to use AI. "}<a href="#/akun-claude">Open Claude Accounts</a></p>}
+				{quota && <p className="muted small quota">{"AI quota shared with Leads · "}{quota.hour.used}/{quota.hour.cap}{" per hour · "}{quota.day.used}/{quota.day.cap}{" per 24 hours"}</p>}
 				<div className="row gap wrap list-toolbar">
-					<div className="seg" role="group" aria-label={t("View", "Tampilan")}>
+					<div className="seg" role="group" aria-label={"View"}>
 						{VIEWS.map(([v, label]) => (
 							<button key={v} type="button" aria-pressed={view === v} className={view === v ? "active" : ""} onClick={() => setView(v)} data-testid={`hits-${v}`}>
-								{text(label)}{counts && <span className="seg-count">{counts[v]}</span>}
+								{label}{counts && <span className="seg-count">{counts[v]}</span>}
 							</button>
 						))}
 					</div>
-					<select value={filterId} onChange={(e) => setFilterId(e.target.value)} aria-label={t("Filter", "Filter")}>
-						<option value="">{t("All filters", "Semua filter")}</option>
+					<select value={filterId} onChange={(e) => setFilterId(e.target.value)} aria-label={"Filter"}>
+						<option value="">All filters</option>
 						{filters.map((f) => (
 							<option key={f.id} value={f.id}>
 								{f.name}
 							</option>
 						))}
 					</select>
-					<select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)} aria-label={t("Follow-up status", "Status tindak lanjut")}>
-						<option value="">{t("All statuses", "Semua status")}</option>
-						<option value="new">{t("New", "Baru")}</option>
-						<option value="handled">{t("Handled", "Sudah ditangani")}</option>
-						<option value="ignored">{t("Ignored", "Diabaikan")}</option>
+					<select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)} aria-label={"Follow-up status"}>
+						<option value="">All statuses</option>
+						<option value="new">New</option>
+						<option value="handled">Handled</option>
+						<option value="ignored">Ignored</option>
 					</select>
 				</div>
-				{hitsError && <p className="notice bad" role="alert">{text(hitsError)} <button className="text-button" type="button" onClick={() => void loadHits()}>{t("Try again", "Coba lagi")}</button></p>}
+				{hitsError && <p className="notice bad" role="alert">{hitsError} <button className="text-button" type="button" onClick={() => void loadHits()}>Try again</button></p>}
 				{hits.length === 0 ? (
-					!hitsError && (counts ? <EmptyState icon="chat" title={t("No results in this view", "Belum ada hasil di tampilan ini")}>{t("Messages from conversations using this filter will appear here.", "Pesan dari percakapan yang memakai filter akan muncul di sini.")}</EmptyState> : <p className="muted" role="status">{t("Loading results…", "Memuat hasil…")}</p>)
+					!hitsError && (counts ? <EmptyState icon="chat" title={"No results in this view"}>Messages from conversations using this filter will appear here.</EmptyState> : <p className="muted" role="status">Loading results…</p>)
 				) : (
 					<ul className="leads" data-testid="filter-hits">
 						{hits.map((h) => (

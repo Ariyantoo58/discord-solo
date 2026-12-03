@@ -106,6 +106,12 @@ Solo service account and trusted administrators, especially when the workspace g
 The Claude account flow is for the local Solo owner. A customer-facing deployment needs authentication and terms
 that cover Claude integration in a product. [Anthropic deployment and authentication terms](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use)
 
+## Run (Windows desktop)
+
+From PowerShell on the Windows desktop, run `npm.cmd run start:windows`. The launcher starts only the PostgreSQL service
+in Docker Desktop and opens Chrome on Windows when Discord monitoring starts. It reuses the Compose database volume
+and the local `runtime/discord-solo-preview/app-data` directory on each restart. See [AGENTS.md](AGENTS.md) for setup.
+
 ## Run (dev, host)
 ```
 docker compose up -d db

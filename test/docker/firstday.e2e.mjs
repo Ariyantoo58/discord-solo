@@ -157,7 +157,7 @@ try {
     await page.click('[data-testid="btn-watch"]');
     await page.waitForSelector('[data-testid="watch-picker"]');
     await page.waitForSelector('[data-testid="leads-hint"]');
-    const search = '[data-testid="watch-picker"] input[aria-label="Cari server atau channel"]';
+    const search = '[data-testid="watch-picker"] input[type="search"]';
     await page.fill(search, "jobs");
     await page.check(`[data-testid="watch-${summary.ids.chJobs}"]`);
     if (await page.isChecked(`[data-testid="leads-${summary.ids.chJobs}"]`)) throw new Error("leads ticked by default");

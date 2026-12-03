@@ -33,7 +33,8 @@ async function readZip(buffer, filename) {
       zip.on("error", reject);
       zip.on("end", () => reject(new Error(`${filename} missing from ZIP`)));
       zip.on("entry", (entry) => {
-        if (entry.fileName !== filename) return zip.readEntry();
+        const separator = entry.fileName.indexOf("/");
+        if (separator < 1 || entry.fileName.slice(separator + 1) !== filename) return zip.readEntry();
         zip.openReadStream(entry, async (streamError, stream) => {
           if (streamError) return reject(streamError);
           try {

@@ -1,4 +1,3 @@
-import { setLanguage, t, useLanguage } from "../i18n";
 import type { ReactNode } from "react";
 
 const paths = {
@@ -40,19 +39,6 @@ export function Icon({ name }: { name: IconName }) {
 
 export function BrandMark() {
 	return <span className="brand-mark"><Icon name="solo" /></span>;
-}
-
-export function LanguagePicker() {
-	const language = useLanguage();
-	return (
-		<label className="language-picker">
-			<span>{t("Language", "Bahasa")}</span>
-			<select value={language} onChange={(event) => setLanguage(event.target.value === "id" ? "id" : "en")}>
-				<option value="en" lang="en">English</option>
-				<option value="id" lang="id">Bahasa Indonesia</option>
-			</select>
-		</label>
-	);
 }
 
 export function SectionHeading({ icon, title, children }: { icon: IconName; title: string; children?: ReactNode }) {

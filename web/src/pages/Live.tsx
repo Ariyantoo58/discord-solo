@@ -1,7 +1,6 @@
 import { api, errorMessage } from "../api";
 import { EmptyState, Icon, SectionHeading } from "../components/Ui";
 import { connectionLabel, fmtTime } from "../format";
-import { t, text, type LocalizedMessage } from "../i18n";
 import type { AiFilter, FeedItem, Status, Structure } from "../types";
 import { socket } from "../ws";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -10,7 +9,10 @@ const TYPE_ICON: Record<number, string> = { 0: "#", 2: "🔊", 5: "📢", 13: "�
 
 function where(item: FeedItem) {
 	if (item.kind === "dm") return `DM · ${item.dmName || item.authorName}`;
-	if (item.kind === "group_dm") return t("Group · {0}", "Grup · {0}", item.dmName || item.channelName || "grup");
+	if (item.kind === "group_dm") {
+		const name = item.dmName || item.channelName;
+		return name ? `Group · ${name}` : "Group DM";
+	}
 	const ch = item.kind === "thread" ? `#${item.parentName || "?"} › ${item.channelName || "thread"}` : `#${item.channelName || "?"}`;
 	return `${item.guildName || "server"} · ${ch}`;
 }
@@ -30,18 +32,18 @@ interface Pick {
 function AiChoices({ id, pick, filters, onLeads, onFilter }: { id: string; pick: Pick; filters: AiFilter[]; onLeads: () => void; onFilter: (f: string) => void }) {
 	return (
 		<span className="ai-choices">
-			<label className="small muted" title={t("Review new messages with the Leads filter", "Nilai pesan baru dengan filter Leads")}>
-				<input type="checkbox" checked={pick.leads} onChange={onLeads} data-testid={`leads-${id}`} />{t(" Leads (AI)", " leads (AI)")}
+			<label className="small muted" title={"Review new messages with the Leads filter"}>
+				<input type="checkbox" checked={pick.leads} onChange={onLeads} data-testid={`leads-${id}`} />{" Leads (AI)"}
 			</label>
 			{filters.map((f) => (
 				<label key={f.id} className="small muted" title={f.instruction}>
 					<input type="checkbox" checked={pick.filters.has(f.id)} onChange={() => onFilter(f.id)} data-testid={`filter-${f.id}-${id}`} /> {f.name}
-					{!f.enabled ? t(" (off)", " (mati)") : ""}
+					{!f.enabled ? " (off)" : ""}
 				</label>
 			))}
 			{(pick.leads || pick.filters.size > 0) && (
 				<span className="small warn-text" data-testid={`leads-warning-${id}`}>
-					{t("Claude Code will review new messages in this conversation.", "Pesan baru di percakapan ini akan dinilai oleh Claude Code.")}
+					Claude Code will review new messages in this conversation.
 				</span>
 			)}
 		</span>
@@ -54,8 +56,8 @@ function WatchPicker({ onSaved }: { onSaved: () => void }) {
 	const [open, setOpen] = useState<Set<string>>(new Set());
 	const [filter, setFilter] = useState("");
 	const [busy, setBusy] = useState(false);
-	const [msg, setMsg] = useState<LocalizedMessage | null>(null);
-	const [loadError, setLoadError] = useState<LocalizedMessage | null>(null);
+	const [msg, setMsg] = useState<string | null>(null);
+	const [loadError, setLoadError] = useState<string | null>(null);
 
 	const loadStructure = useCallback(() => {
 		setLoadError(null);
@@ -78,8 +80,8 @@ function WatchPicker({ onSaved }: { onSaved: () => void }) {
 	}, [structure]);
 
 	if (!structure) return loadError ? (
-		<p className="notice bad" role="alert">{text(loadError)} <button className="text-button" type="button" onClick={loadStructure}>{t("Try again", "Coba lagi")}</button></p>
-	) : <p className="muted" role="status">{t("Loading servers and DMs…", "Memuat daftar server dan DM…")}</p>;
+		<p className="notice bad" role="alert">{loadError} <button className="text-button" type="button" onClick={loadStructure}>Try again</button></p>
+	) : <p className="muted" role="status">Loading servers and DMs…</p>;
 	const f = filter.trim().toLowerCase();
 	const filters = structure.filters || [];
 
@@ -140,20 +142,20 @@ function WatchPicker({ onSaved }: { onSaved: () => void }) {
 	return (
 		<div className="watch-picker" data-testid="watch-picker">
 			<div className="row gap wrap watch-search">
-				<div className="search-field"><Icon name="search" /><input type="search" placeholder={t("Search servers, channels, or DMs", "Cari server, channel, atau DM")} value={filter} onChange={(e) => setFilter(e.target.value)} aria-label={t("Search servers or channels", "Cari server atau channel")} /></div>
+				<div className="search-field"><Icon name="search" /><input type="search" placeholder={"Search servers, channels, or DMs"} value={filter} onChange={(e) => setFilter(e.target.value)} aria-label={"Search servers or channels"} /></div>
 				<button className="btn primary" type="button" onClick={save} disabled={busy} data-testid="watch-save">
-					{busy ? t("Saving…", "Menyimpan…") : t("Save watched conversations ({0})", "Simpan pantauan ({0})", selected.size)}
+					{busy ? "Saving…" : `Save watched conversations (${selected.size})`}
 				</button>
 			</div>
-			{msg && <p className="notice bad small" role="alert">{text(msg)}</p>}
+			{msg && <p className="notice bad small" role="alert">{msg}</p>}
 			<p className="hint small" data-testid="leads-hint">
-				{t("Select the conversations to watch. Enable Leads or select a filter for conversations you want Claude to review.", "Pilih percakapan untuk dipantau. Centang Leads atau nama filter pada percakapan yang ingin dinilai Claude.")}
-				{filters.length === 0 && <>{t(" Create a rule in ", " Buat aturan baru di ")}<a href="#/filter">{t("AI Filters", "Filter AI")}</a>.</>}
+				Select the conversations to watch. Enable Leads or select a filter for conversations you want Claude to review.
+				{filters.length === 0 && <>{" Create a rule in "}<a href="#/filter">AI Filters</a>.</>}
 			</p>
 			<ul className="tree">
 				<li>
 					<button type="button" className="tree-head" aria-expanded={dmsOpen} onClick={() => toggleOpen("dm")} data-testid="watch-dm-head">
-						<Icon name="chevron" />{t(" DMs and group DMs (", " DM & grup DM (")}{dms.length})
+						<Icon name="chevron" />{" DMs and group DMs ("}{dms.length})
 					</button>
 					{dmsOpen && (
 						<ul>
@@ -162,7 +164,7 @@ function WatchPicker({ onSaved }: { onSaved: () => void }) {
 									<label>
 										<input type="checkbox" checked={selected.has(d.id)} onChange={() => toggle(d.id)} data-testid={`watch-${d.id}`} />
 										<span className="muted">{d.type === 3 ? "👥" : "@"}</span> {dmLabel(d)}
-										{d.message_request && !d.spam && <span className="tag">{t("message request", "permintaan pesan")}</span>}
+										{d.message_request && !d.spam && <span className="tag">message request</span>}
 										{d.spam && <span className="tag bad">spam</span>}
 									</label>
 									{selected.has(d.id) && (
@@ -182,7 +184,7 @@ function WatchPicker({ onSaved }: { onSaved: () => void }) {
 						return (
 							<li key={g.id}>
 								<button type="button" className="tree-head" aria-expanded={isOpen} onClick={() => toggleOpen(g.id)}>
-									<Icon name="chevron" /> {g.name || g.id} {g.needsSubscription && <span className="tag">{t("large", "besar")}</span>}
+									<Icon name="chevron" /> {g.name || g.id} {g.needsSubscription && <span className="tag">large</span>}
 								</button>
 								{isOpen && (
 									<ul>
@@ -216,7 +218,7 @@ export function LivePage({ status, openWatch = false }: { status: Status | null;
 	const [channelId, setChannelId] = useState("");
 	const [structure, setStructure] = useState<Structure | null>(null);
 	const [loading, setLoading] = useState(false);
-	const [feedError, setFeedError] = useState<LocalizedMessage | null>(null);
+	const [feedError, setFeedError] = useState<string | null>(null);
 	const [more, setMore] = useState(true);
 	const [showPicker, setShowPicker] = useState(openWatch);
 	const pending = useRef<FeedItem[]>([]);
@@ -347,18 +349,18 @@ export function LivePage({ status, openWatch = false }: { status: Status | null;
 		<div className="stack">
 			<section className="card live-controls">
 				<div className="row between wrap section-toolbar">
-					<SectionHeading icon="live" title={t("Message sources", "Sumber pesan")} />
+					<SectionHeading icon="live" title={"Message sources"} />
 					<button className={`btn ${showPicker ? "soft" : "primary"}`} type="button" aria-expanded={showPicker} onClick={() => setShowPicker((v) => !v)} data-testid="btn-watch">
-						<Icon name={showPicker ? "close" : "settings"} /> {showPicker ? t("Close picker", "Tutup pilihan") : t("Manage watched conversations", "Atur pantauan")}
+						<Icon name={showPicker ? "close" : "settings"} /> {showPicker ? "Close picker" : "Manage watched conversations"}
 					</button>
 				</div>
 				<div className="row gap wrap live-toolbar">
-					<div className="seg" role="group" aria-label={t("Source", "Sumber")}>
+					<div className="seg" role="group" aria-label={"Source"}>
 						{(
 							[
-								["", t("All", "Semua")],
+								["", "All"],
 								["dm", "DM"],
-								["watched", t("Watched only", "Dipantau saja")],
+								["watched", "Watched only"],
 							] as [Kind, string][]
 						).map(([k, label]) => (
 							<button key={k} type="button" aria-pressed={kind === k} className={kind === k ? "active" : ""} onClick={() => {
@@ -378,11 +380,11 @@ export function LivePage({ status, openWatch = false }: { status: Status | null;
 							setGuildId(e.target.value);
 							setChannelId("");
 						}}
-						aria-label={t("Server", "Server")}
+						aria-label={"Server"}
 						data-testid="feed-guild"
 						disabled={kind === "dm"}
 					>
-						<option value="">{t("All servers", "Semua server")}</option>
+						<option value="">All servers</option>
 						{guilds.map((g) => (
 							<option key={g.id} value={g.id}>
 								{g.name || g.id}
@@ -390,8 +392,8 @@ export function LivePage({ status, openWatch = false }: { status: Status | null;
 						))}
 					</select>
 					{guildId && (
-						<select value={channelId} onChange={(e) => setChannelId(e.target.value)} aria-label={t("Channel", "Channel")} data-testid="feed-channel">
-							<option value="">{t("All channels", "Semua channel")}</option>
+						<select value={channelId} onChange={(e) => setChannelId(e.target.value)} aria-label={"Channel"} data-testid="feed-channel">
+							<option value="">All channels</option>
 							{channels.map((c) => (
 								<option key={c.id} value={c.id}>
 									{TYPE_ICON[c.type] || "#"} {c.name}
@@ -402,21 +404,21 @@ export function LivePage({ status, openWatch = false }: { status: Status | null;
 				</div>
 				<p className="hint" data-testid="live-scope">
 					{storeAll
-						? t("Watched conversations: {0}.", "{0} percakapan dipantau.", status?.counts.watched ?? 0)
-						: t("Solo saves DMs and watched channels.", "Solo menyimpan DM dan channel yang dipantau.")}
-					{big?.enabled && big.bigServers > 0 ? t(" Large servers: {0} of {1} open.", " Server besar: {0} dari {1} sudah terbuka.", big.subscribed, big.targets) : ""}
-					{big && !big.enabled ? t(" Large servers: only those with watched channels (Settings).", " Server besar: hanya yang punya channel dipantau (Pengaturan).") : ""}
+						? `Watched conversations: ${status?.counts.watched ?? 0}.`
+						: "Solo saves DMs and watched channels."}
+					{big?.enabled && big.bigServers > 0 ? ` Large servers: ${big.subscribed} of ${big.targets} open.` : ""}
+					{big && !big.enabled ? " Large servers: only those with watched channels (Settings)." : ""}
 				</p>
 				{status && status.connection.state !== "connected" && (
 					<p className="notice warn small">
-						{connectionLabel(status.connection)}{t(". Solo catches up on new messages after reconnecting to Discord. ", ". Pesan baru akan disusul setelah Discord tersambung. ")}<a href="#/akun">{t("Check Discord account", "Periksa akun Discord")}</a>
+						{connectionLabel(status.connection)}{". Solo catches up on new messages after reconnecting to Discord. "}<a href="#/akun">Check Discord account</a>
 					</p>
 				)}
 				{storage && storage.state !== "ok" && (
 					<p className="notice bad small" data-testid="storage-warning">
 						{storage.state === "stop"
-							? t("Server disk space is critically low. Messages still appear here. Free up disk space to resume saving them. See Account.", "Disk server hampir penuh: pesan baru TIDAK disimpan (masih tampil di sini). Kosongkan disk, lihat tab Akun.")
-							: t("Storage for unwatched server channels is paused. Their messages still appear here. Solo continues saving DMs and watched channels. See Account.", "Penyimpanan dijeda: pesan dari channel server yang tidak dipantau tidak disimpan dulu (masih tampil di sini). DM dan channel dipantau tetap disimpan. Lihat tab Akun.")}
+							? "Server disk space is critically low. Messages still appear here. Free up disk space to resume saving them. See Account."
+							: "Storage for unwatched server channels is paused. Their messages still appear here. Solo continues saving DMs and watched channels. See Account."}
 					</p>
 				)}
 				{showPicker && (
@@ -430,16 +432,16 @@ export function LivePage({ status, openWatch = false }: { status: Status | null;
 				)}
 			</section>
 			<section className="card" aria-busy={loading}>
-				<SectionHeading icon="chat" title={t("Latest messages", "Pesan terbaru")} />
-				{feedError && <p className="notice bad" role="alert">{text(feedError)} <button className="text-button" type="button" onClick={() => void load()}>{t("Try again", "Coba lagi")}</button></p>}
-				{items.length === 0 && (loading ? <p className="muted" role="status">{t("Loading messages…", "Memuat pesan…")}</p> : !feedError && (
-					<EmptyState icon="chat" title={t("No messages in this view", "Belum ada pesan di tampilan ini")}
+				<SectionHeading icon="chat" title={"Latest messages"} />
+				{feedError && <p className="notice bad" role="alert">{feedError} <button className="text-button" type="button" onClick={() => void load()}>Try again</button></p>}
+				{items.length === 0 && (loading ? <p className="muted" role="status">Loading messages…</p> : !feedError && (
+					<EmptyState icon="chat" title={"No messages in this view"}
 						action={(kind || guildId || channelId) && <button className="btn" type="button" onClick={() => {
 							setKind("");
 							setGuildId("");
 							setChannelId("");
-						}}>{t("Show all messages", "Tampilkan semua pesan")}</button>}>
-						{kind || guildId || channelId ? t("Try showing messages from all sources.", "Coba tampilkan semua sumber pesan.") : t("Incoming messages appear here while Discord monitoring is running.", "Pesan masuk akan muncul saat pantauan Discord berjalan.")}
+						}}>Show all messages</button>}>
+						{kind || guildId || channelId ? "Try showing messages from all sources." : "Incoming messages appear here while Discord monitoring is running."}
 					</EmptyState>
 				))}
 				<ul className="feed" data-testid="feed">
@@ -457,13 +459,13 @@ export function LivePage({ status, openWatch = false }: { status: Status | null;
 								<div className="feed-meta">
 									<span className="feed-where">{where(item)}</span>
 									<span className="muted small">{fmtTime(item.createdAt)}</span>
-									{item.watched && <span className="tag ok">{t("watched", "dipantau")}</span>}
-									{item.source === "backfill" && <span className="tag">{t("recovered", "tersusul")}</span>}
-									{item.messageRequest && !item.spam && <span className="tag">{t("message request", "permintaan pesan")}</span>}
+									{item.watched && <span className="tag ok">watched</span>}
+									{item.source === "backfill" && <span className="tag">recovered</span>}
+									{item.messageRequest && !item.spam && <span className="tag">message request</span>}
 									{item.spam && <span className="tag bad">spam</span>}
-									{item.notStored && <span className="tag bad">{t("unsaved", "tidak disimpan")}</span>}
-									{item.deleted && <span className="tag bad">{t("deleted", "dihapus")}</span>}
-									{item.editedAt && <span className="tag" data-testid="tag-edited">{t("edited", "diedit")}</span>}
+									{item.notStored && <span className="tag bad">unsaved</span>}
+									{item.deleted && <span className="tag bad">deleted</span>}
+									{item.editedAt && <span className="tag" data-testid="tag-edited">edited</span>}
 								</div>
 								<div className="feed-author">
 									{item.authorName}
@@ -473,8 +475,8 @@ export function LivePage({ status, openWatch = false }: { status: Status | null;
 								{(item.attachments.length > 0 || item.embeds > 0 || item.forwarded) && (
 									<div className="feed-attachments muted small">
 										{item.attachments.length > 0 && <span><Icon name="paperclip" /> {item.attachments.map((a) => a.name).join(", ")}</span>}
-										{item.embeds > 0 && <span>{item.embeds}{t(" embeds", " sematan")}</span>}
-										{item.forwarded && <span>{t("Forwarded", "Diteruskan")}</span>}
+										{item.embeds > 0 && <span>{item.embeds}{" embeds"}</span>}
+										{item.forwarded && <span>Forwarded</span>}
 									</div>
 								)}
 							</div>
@@ -483,7 +485,7 @@ export function LivePage({ status, openWatch = false }: { status: Status | null;
 				</ul>
 				{more && items.length > 0 && (
 					<button className="btn ghost load-more" type="button" disabled={loading} onClick={() => load(items[items.length - 1]?.id)}>
-						{loading ? t("Loading…", "Memuat…") : t("Show older messages", "Tampilkan pesan lebih lama")}
+						{loading ? "Loading…" : "Show older messages"}
 					</button>
 				)}
 			</section>

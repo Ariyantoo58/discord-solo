@@ -1,7 +1,6 @@
 import { api, ApiError, errorMessage } from "../api";
 import { EmptyState, Icon, SectionHeading } from "../components/Ui";
 import { fmtTime, num } from "../format";
-import { message, t, text, type LocalizedMessage } from "../i18n";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 const path = "/claude/accounts";
@@ -25,26 +24,26 @@ interface LoginSession {
 	expiresAt: string;
 }
 
-const ACCOUNT_STATUS: Record<ClaudeAccount["status"], [LocalizedMessage, string]> = {
-	pending: [message("Sign-in required", "Perlu login"), "warn"],
-	logging_in: [message("Signing in", "Sedang login"), "warn"],
-	active: [message("Active", "Aktif"), "ok"],
-	expired: [message("Sign-in required again", "Perlu login ulang"), "warn"],
+const ACCOUNT_STATUS: Record<ClaudeAccount["status"], [string, string]> = {
+	pending: ["Sign-in required", "warn"],
+	logging_in: ["Signing in", "warn"],
+	active: ["Active", "ok"],
+	expired: ["Sign-in required again", "warn"],
 };
 
-const loginErrors: Record<string, LocalizedMessage> = {
-	claude_cli_missing: message("Claude Code could not be found on the Solo server. Check the installation or set CLAUDE_CLI_PATH.", "Claude Code belum ditemukan di server Solo. Periksa instalasinya atau atur CLAUDE_CLI_PATH."),
-	claude_launch_failed: message("The Claude Code terminal could not open. Check the Claude Code installation on the Solo server.", "Terminal Claude Code gagal dibuka. Periksa instalasi Claude Code di server Solo."),
-	claude_launch_timeout: message("The Claude Code terminal took too long to open. Try again.", "Terminal Claude Code terlalu lama dibuka. Coba lagi."),
-	claude_check_failed: message("Solo could not read the Claude Code sign-in status.", "Solo gagal membaca status login dari Claude Code."),
-	claude_check_timeout: message("Claude Code took too long to report its sign-in status. Try again.", "Claude Code terlalu lama mengembalikan status login. Coba lagi."),
-	claude_account_missing: message("This Claude account could not be found.", "Akun Claude ini tidak ditemukan."),
-	claude_account_busy: message("A sign-in is already in progress. Finish or cancel it first.", "Sesi login sedang berjalan. Selesaikan atau batalkan sesi itu."),
-	claude_login_pending: message("Claude Code is still waiting. Finish authorization in the browser and terminal, then check again.", "Claude Code masih menunggu. Selesaikan otorisasi di browser dan terminal, lalu periksa kembali."),
-	claude_login_expired: message("The sign-in session expired. Close this dialog and sign in again.", "Sesi login kedaluwarsa. Tutup dialog dan mulai login lagi."),
-	claude_login_failed: message("Claude Code exited before sign-in finished. Close this dialog and sign in again.", "Claude Code keluar sebelum login selesai. Tutup dialog dan mulai login lagi."),
-	claude_invalid_account: message("The account ID is invalid.", "ID akun tidak valid."),
-	claude_invalid_label: message("Use at most 100 characters for the account label.", "Label akun maksimal 100 karakter."),
+const loginErrors: Record<string, string> = {
+	claude_cli_missing: "Claude Code could not be found on the Solo server. Check the installation or set CLAUDE_CLI_PATH.",
+	claude_launch_failed: "The Claude Code terminal could not open. Check the Claude Code installation on the Solo server.",
+	claude_launch_timeout: "The Claude Code terminal took too long to open. Try again.",
+	claude_check_failed: "Solo could not read the Claude Code sign-in status.",
+	claude_check_timeout: "Claude Code took too long to report its sign-in status. Try again.",
+	claude_account_missing: "This Claude account could not be found.",
+	claude_account_busy: "A sign-in is already in progress. Finish or cancel it first.",
+	claude_login_pending: "Claude Code is still waiting. Finish authorization in the browser and terminal, then check again.",
+	claude_login_expired: "The sign-in session expired. Close this dialog and sign in again.",
+	claude_login_failed: "Claude Code exited before sign-in finished. Close this dialog and sign in again.",
+	claude_invalid_account: "The account ID is invalid.",
+	claude_invalid_label: "Use at most 100 characters for the account label.",
 };
 
 function claudeError(error: unknown) {
@@ -52,17 +51,17 @@ function claudeError(error: unknown) {
 }
 
 function accountName(account: ClaudeAccount) {
-	return account.label || account.email || t("Account {0}", "Akun {0}", account.id.slice(0, 8));
+	return account.label || account.email || `Account ${account.id.slice(0, 8)}`;
 }
 
 function ClaudeLoginDialog({ account, session, onDone }: {
 	account: ClaudeAccount;
 	session: LoginSession;
-	onDone: (message?: LocalizedMessage) => void;
+	onDone: (message?: string) => void;
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const [busy, setBusy] = useState<"complete" | "cancel" | null>(null);
-	const [error, setError] = useState<LocalizedMessage | null>(null);
+	const [error, setError] = useState<string | null>(null);
 	const [expired, setExpired] = useState(false);
 	const [terminal, setTerminal] = useState(false);
 	const ended = expired || terminal;
@@ -91,7 +90,7 @@ function ClaudeLoginDialog({ account, session, onDone }: {
 				method: "POST",
 				body: { sessionId: session.sessionId },
 			});
-			onDone(action === "complete" ? message("Claude account connected.", "Akun Claude berhasil terhubung.") : message("Claude sign-in canceled.", "Login Claude dibatalkan."));
+			onDone(action === "complete" ? "Claude account connected." : "Claude sign-in canceled.");
 		} catch (err) {
 			if (err instanceof ApiError && ["claude_login_expired", "claude_login_failed", "claude_account_missing"].includes(err.code)) {
 				setTerminal(true);
@@ -107,26 +106,26 @@ function ClaudeLoginDialog({ account, session, onDone }: {
 			event.preventDefault();
 			void finish("cancel");
 		}}>
-			<h2 id="claude-login-title">{t("Sign in to Claude Code", "Login Claude Code")}</h2>
-			<p className="muted small">{accountName(account)}{t(" · Expires at ", " · Berlaku sampai ")}{fmtTime(session.expiresAt)}</p>
+			<h2 id="claude-login-title">Sign in to Claude Code</h2>
+			<p className="muted small">{accountName(account)}{" · Expires at "}{fmtTime(session.expiresAt)}</p>
 			{!ended && (
 				<>
 					{session.command ? (
 						<>
-							<p>{t("Run this command in a terminal on the computer running Solo.", "Jalankan perintah ini di terminal komputer yang menjalankan Solo.")}</p>
+							<p>Run this command in a terminal on the computer running Solo.</p>
 							<pre className="claude-terminal-command"><code>{session.command}</code></pre>
 						</>
-					) : <p>{t("Solo opened a Claude Code terminal on the computer running Solo.", "Solo membuka terminal Claude Code di komputer yang menjalankan Solo.")}</p>}
-					<p>{t("Follow the Claude Code sign-in instructions. If the browser shows an authorization code, paste it into the Claude Code terminal.", "Ikuti petunjuk Claude Code untuk masuk. Jika browser memberi kode otorisasi, tempelkan kode itu di terminal Claude Code.")}</p>
+					) : <p>Solo opened a Claude Code terminal on the computer running Solo.</p>}
+					<p>Follow the Claude Code sign-in instructions. If the browser shows an authorization code, paste it into the Claude Code terminal.</p>
 				</>
 			)}
-			{(error || (expired && !busy)) && <p role="alert" className="notice bad">{text(error || loginErrors.claude_login_expired)}</p>}
+			{(error || (expired && !busy)) && <p role="alert" className="notice bad">{error || loginErrors.claude_login_expired}</p>}
 			<div className="row gap wrap claude-login-actions">
 				{!ended && <button className="btn primary" type="button" disabled={Boolean(busy)} onClick={() => void finish("complete")}>
-					{busy === "complete" ? t("Verifying…", "Memverifikasi…") : t("Verify sign-in", "Periksa login")}
+					{busy === "complete" ? "Verifying…" : "Verify sign-in"}
 				</button>}
 				<button className="btn ghost" type="button" disabled={Boolean(busy)} onClick={() => void finish("cancel")}>
-					{busy === "cancel" ? t("Canceling…", "Membatalkan…") : ended ? t("Close", "Tutup") : t("Cancel sign-in", "Batalkan login")}
+					{busy === "cancel" ? "Canceling…" : ended ? "Close" : "Cancel sign-in"}
 				</button>
 			</div>
 		</dialog>
@@ -139,7 +138,7 @@ export function ClaudeAccountsPage({ selectedAccountId }: { selectedAccountId?: 
 	const [showAdd, setShowAdd] = useState(false);
 	const [label, setLabel] = useState("");
 	const [login, setLogin] = useState<{ account: ClaudeAccount; session: LoginSession } | null>(null);
-	const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "bad"; message: LocalizedMessage } | null>(null);
+	const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "bad"; message: string } | null>(null);
 	const latestLoad = useRef(0);
 
 	const load = useCallback(async (background = false) => {
@@ -195,7 +194,7 @@ export function ClaudeAccountsPage({ selectedAccountId }: { selectedAccountId?: 
 			const healthy = result.status === "active";
 			setFeedback({
 				tone: healthy ? "ok" : "warn",
-				message: healthy ? message("{0} is signed in to Claude Code.", "{0} sudah login di Claude Code.", accountName(result)) : message("{0} needs to sign in to Claude Code.", "{0} perlu login di Claude Code.", accountName(result)),
+				message: healthy ? `${accountName(result)} is signed in to Claude Code.` : `${accountName(result)} needs to sign in to Claude Code.`,
 			});
 			await load(true);
 		});
@@ -206,47 +205,47 @@ export function ClaudeAccountsPage({ selectedAccountId }: { selectedAccountId?: 
 
 	return (
 		<div className="stack">
-			<section className="card" aria-label={t("Claude account list", "Daftar akun Claude")}>
+			<section className="card" aria-label={"Claude account list"}>
 				<div className="row between wrap section-toolbar">
-					<SectionHeading icon="account" title={t("Accounts", "Daftar akun")}>
-						{data && t("Accounts: {0} · Active: {1}", "{0} akun · {1} aktif", num(accounts.length), num(active))}
+					<SectionHeading icon="account" title={"Accounts"}>
+						{data && `Accounts: ${num(accounts.length)} · Active: ${num(active)}`}
 					</SectionHeading>
 					<div className="row gap wrap">
 						<button className="btn" type="button" disabled={Boolean(busy)} onClick={() => {
 							setFeedback(null);
 							void load();
-						}}>{t("Reload", "Muat ulang")}</button>
+						}}>Reload</button>
 						<button className="btn primary" type="button" disabled={Boolean(busy) || !data}
 							aria-expanded={showAdd} onClick={() => setShowAdd((current) => !current)}>
-							<Icon name="plus" />{t(" Add account", " Tambah akun")}
+							<Icon name="plus" />{" Add account"}
 						</button>
 					</div>
 				</div>
-				{feedback && <p className={`notice ${feedback.tone}`} role={feedback.tone === "bad" ? "alert" : "status"}>{text(feedback.message)}</p>}
+				{feedback && <p className={`notice ${feedback.tone}`} role={feedback.tone === "bad" ? "alert" : "status"}>{feedback.message}</p>}
 				{showAdd && data && (
 					<form className="form claude-add" onSubmit={add}>
 						<label>
-							{t("Account label ", "Label akun ")}<span className="muted small">{t("(optional)", "(opsional)")}</span>
-							<input value={label} maxLength={100} autoFocus placeholder={t("e.g. Primary Claude", "Mis. Claude utama")}
+							{"Account label "}<span className="muted small">(optional)</span>
+							<input value={label} maxLength={100} autoFocus placeholder={"e.g. Primary Claude"}
 								onChange={(event) => setLabel(event.target.value)} disabled={Boolean(busy)} />
 						</label>
 						<div className="row gap wrap">
 							<button className="btn primary" type="submit" disabled={Boolean(busy)}>
-								{busy === "add" ? t("Opening sign-in…", "Membuka login…") : t("Save and sign in", "Simpan dan login")}
+								{busy === "add" ? "Opening sign-in…" : "Save and sign in"}
 							</button>
-							<button className="btn ghost" type="button" disabled={Boolean(busy)} onClick={() => setShowAdd(false)}>{t("Cancel", "Batal")}</button>
+							<button className="btn ghost" type="button" disabled={Boolean(busy)} onClick={() => setShowAdd(false)}>Cancel</button>
 						</div>
 					</form>
 				)}
-				{!data && busy === "load" && <p className="muted" role="status">{t("Loading Claude accounts…", "Memuat akun Claude…")}</p>}
+				{!data && busy === "load" && <p className="muted" role="status">Loading Claude accounts…</p>}
 				{data && accounts.length === 0 && (
-					<EmptyState icon="account" title={t("No Claude accounts yet", "Belum ada akun Claude")}>{t("Select Add account to sign in to Claude Code.", "Pilih Tambah akun untuk membuka login Claude Code.")}</EmptyState>
+					<EmptyState icon="account" title={"No Claude accounts yet"}>Select Add account to sign in to Claude Code.</EmptyState>
 				)}
 				{accounts.length > 0 && (
 					<ul className="claude-accounts">
 						{accounts.map((account) => {
 							const [status, tone] = ACCOUNT_STATUS[account.status];
-							const loginLabel = account.status === "pending" ? t("Start sign-in", "Mulai login") : account.status === "logging_in" ? t("Continue sign-in", "Lanjutkan login") : t("Sign in again", "Login ulang");
+							const loginLabel = account.status === "pending" ? "Start sign-in" : account.status === "logging_in" ? "Continue sign-in" : "Sign in again";
 							return (
 								<li className="claude-account" key={account.id}>
 									<div className="claude-account-identity">
@@ -257,23 +256,23 @@ export function ClaudeAccountsPage({ selectedAccountId }: { selectedAccountId?: 
 										</div>
 									</div>
 									<div className="claude-account-state">
-										<span className={`pill ${tone}`}><span className="dot" />{text(status)}</span>
-										{selectedAccountId === account.id && <span className="tag accent">{t("Selected account", "Akun terpilih")}</span>}
+										<span className={`pill ${tone}`}><span className="dot" />{status}</span>
+										{selectedAccountId === account.id && <span className="tag accent">Selected account</span>}
 									</div>
 									<dl className="claude-last-check small">
-										<dt>{t("Sign-in last checked", "Login terakhir diperiksa")}</dt>
-										<dd>{account.lastCheckedAt ? fmtTime(account.lastCheckedAt) : t("Never checked", "Belum diperiksa")}</dd>
-										<dt>{t("Last used for AI", "Terakhir dipakai untuk AI")}</dt>
-										<dd>{account.lastUsedAt ? fmtTime(account.lastUsedAt) : t("Never used", "Belum dipakai")}</dd>
+										<dt>Sign-in last checked</dt>
+										<dd>{account.lastCheckedAt ? fmtTime(account.lastCheckedAt) : "Never checked"}</dd>
+										<dt>Last used for AI</dt>
+										<dd>{account.lastUsedAt ? fmtTime(account.lastUsedAt) : "Never used"}</dd>
 									</dl>
 									<div className="row gap wrap">
 										<button className={`btn small ${account.status === "pending" ? "primary" : ""}`} type="button"
 											disabled={Boolean(busy)} onClick={() => start(account)}>
-											{busy === `login-${account.id}` ? t("Opening…", "Membuka…") : loginLabel}
+											{busy === `login-${account.id}` ? "Opening…" : loginLabel}
 										</button>
 										<button className="btn small" type="button" disabled={Boolean(busy) || account.status === "logging_in"}
 											onClick={() => check(account)}>
-											{busy === `check-${account.id}` ? t("Checking…", "Memeriksa…") : t("Check sign-in status", "Cek status login")}
+											{busy === `check-${account.id}` ? "Checking…" : "Check sign-in status"}
 										</button>
 									</div>
 								</li>

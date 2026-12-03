@@ -1,6 +1,5 @@
 import { api, errorMessage } from "../api";
-import { BrandMark, Icon, LanguagePicker } from "../components/Ui";
-import { t, text, type LocalizedMessage } from "../i18n";
+import { BrandMark, Icon } from "../components/Ui";
 import type { AccessHelp } from "../types";
 import { useEffect, useState } from "react";
 
@@ -9,7 +8,7 @@ export function LoginPage({ onDone }: { onDone: () => void }) {
 	const [password, setPassword] = useState("");
 	const [showPassword, setShowPassword] = useState(false);
 	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<LocalizedMessage | null>(null);
+	const [error, setError] = useState<string | null>(null);
 	const [ownerConfigured, setOwnerConfigured] = useState(true);
 	const [access, setAccess] = useState<AccessHelp | null>(null);
 
@@ -47,34 +46,33 @@ export function LoginPage({ onDone }: { onDone: () => void }) {
 			<div className="login-layout">
 				<div className="login-header">
 					<div className="brand"><BrandMark /><span>Discord <strong>Solo</strong></span></div>
-					<LanguagePicker />
 				</div>
-				<form className="card login-card" onSubmit={submit} aria-label={t("Sign in", "Masuk")} aria-busy={busy}>
-					<h1>{t("Sign in to Solo", "Masuk ke Solo")}</h1>
-					<p className="muted">{t("Sign in with your Solo owner account.", "Masuk dengan akun pemilik Solo.")}</p>
+				<form className="card login-card" onSubmit={submit} aria-label={"Sign in"} aria-busy={busy}>
+					<h1>Sign in to Solo</h1>
+					<p className="muted">Sign in with your Solo owner account.</p>
 					{wrongAddress && access && (
 						<p className="notice warn" data-testid="access-warning">
-							{t("This address (", "Alamat ini (")}{location.origin}{t(") is unavailable. Open ", ") tidak diterima app. Buka ")}{access.open}{t(" on the host computer, or use an SSH tunnel from another computer:", " di browser Dell, atau dari komputer lain lewat SSH tunnel:")}{" "}
-							<code>{access.tunnel}</code>{t(" then open ", " lalu buka ")}{access.tunnelOpen}{t(" (the ports must match).", " (port harus sama).")}
+							This address ({location.origin}{") is unavailable. Open "}{access.open}{" on the host computer, or use an SSH tunnel from another computer:"}{" "}
+							<code>{access.tunnel}</code>{" then open "}{access.tunnelOpen}{" (the ports must match)."}
 						</p>
 					)}
-					{!ownerConfigured && <p className="notice warn">{t("No owner account is configured. Run ", "Belum ada akun pemilik. Jalankan ")}<code>node scripts/set-owner.js</code>{t(" on the server.", " di server.")}</p>}
+					{!ownerConfigured && <p className="notice warn">{"No owner account is configured. Run "}<code>node scripts/set-owner.js</code>{" on the server."}</p>}
 					<label>
-						{t("Username", "Nama pengguna")}
+						Username
 						<input name="username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required maxLength={64} />
 					</label>
 					<div className="password-field">
 						<label htmlFor="login-password">Password</label>
 						<input id="login-password" name="password" type={showPassword ? "text" : "password"} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required maxLength={256} />
-						<button className="text-button" type="button" aria-controls="login-password" aria-pressed={showPassword} onClick={() => setShowPassword((shown) => !shown)}>{showPassword ? t("Hide", "Sembunyikan") : t("Show", "Tampilkan")}</button>
+						<button className="text-button" type="button" aria-controls="login-password" aria-pressed={showPassword} onClick={() => setShowPassword((shown) => !shown)}>{showPassword ? "Hide" : "Show"}</button>
 					</div>
 					{error && (
 						<p className="notice bad" role="alert" data-testid="login-error">
-							{text(error)}
+							{error}
 						</p>
 					)}
 					<button className="btn primary" type="submit" disabled={busy || wrongAddress || !ownerConfigured}>
-						{busy ? t("Signing in…", "Memeriksa…") : <>{t("Sign in ", "Masuk ")}<Icon name="arrow" /></>}
+						{busy ? "Signing in…" : <>{"Sign in "}<Icon name="arrow" /></>}
 					</button>
 				</form>
 			</div>

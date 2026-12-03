@@ -1,7 +1,6 @@
 import { api, errorMessage } from "../api";
 import { EmptyState, Icon, SectionHeading } from "../components/Ui";
 import { clock, fmtTime } from "../format";
-import { message, t, text, type LocalizedMessage } from "../i18n";
 import type { Lead, Status } from "../types";
 import { socket } from "../ws";
 import { useCallback, useEffect, useState } from "react";
@@ -16,29 +15,29 @@ interface Counts {
 	failed: number;
 }
 
-const VIEWS: [View, LocalizedMessage][] = [
-	["approved", message("Approved", "Lolos")],
-	["ember", message("Ember (T4)", "Ember (T4)")],
-	["rejected", message("Rejected", "Ditolak")],
-	["pending", message("Queued", "Antrian")],
-	["failed", message("Failed", "Gagal")],
+const VIEWS: [View, string][] = [
+	["approved", "Approved"],
+	["ember", "Ember (T4)"],
+	["rejected", "Rejected"],
+	["pending", "Queued"],
+	["failed", "Failed"],
 ];
 
-const CODE_TEXT: Record<string, LocalizedMessage> = {
-	ai_not_configured: message("AI is disconnected", "AI belum tersambung"),
-	ai_unreachable: message("Waiting for the AI service", "Layanan AI tidak terjangkau, menunggu"),
-	ai_quota: message("Waiting for the AI quota to reset", "Kuota AI habis, menunggu kuota"),
-	ai_paused: message("AI review paused after an error", "Layanan AI bermasalah, penilaian dijeda"),
-	timeout: message("AI request timed out", "AI kelamaan"),
-	rate_limited: message("AI rate limited", "AI dibatasi"),
-	http_5xx: message("AI error", "AI error"),
-	auth: message("Sign in to the Claude account again", "Akun Claude perlu login ulang"),
-	transport: message("AI service unavailable", "AI tidak terjangkau"),
-	schema_violation: message("Unexpected AI response format", "Jawaban AI tidak sesuai format"),
-	parse_error: message("AI response is not JSON", "Jawaban AI bukan JSON"),
-	empty_reply: message("Empty AI response", "Jawaban AI kosong"),
-	filter_missing: message("No filter configured", "Filter belum ada"),
-	filter_invalid: message("Invalid filter", "Filter tidak valid"),
+const CODE_TEXT: Record<string, string> = {
+	ai_not_configured: "AI is disconnected",
+	ai_unreachable: "Waiting for the AI service",
+	ai_quota: "Waiting for the AI quota to reset",
+	ai_paused: "AI review paused after an error",
+	timeout: "AI request timed out",
+	rate_limited: "AI rate limited",
+	http_5xx: "AI error",
+	auth: "Sign in to the Claude account again",
+	transport: "AI service unavailable",
+	schema_violation: "Unexpected AI response format",
+	parse_error: "AI response is not JSON",
+	empty_reply: "Empty AI response",
+	filter_missing: "No filter configured",
+	filter_invalid: "Invalid filter",
 };
 
 function labels(lead: Lead) {
@@ -54,7 +53,7 @@ function labels(lead: Lead) {
 
 function LeadCard({ lead, onUpdate }: { lead: Lead; onUpdate: (l: Lead) => void }) {
 	const [open, setOpen] = useState(false);
-	const [error, setError] = useState<LocalizedMessage | null>(null);
+	const [error, setError] = useState<string | null>(null);
 	const setStatus = async (status: Lead["status"]) => {
 		try {
 			onUpdate(await api<Lead>(`/leads/${lead.id}/status`, { method: "POST", body: { status } }));
@@ -68,7 +67,7 @@ function LeadCard({ lead, onUpdate }: { lead: Lead; onUpdate: (l: Lead) => void 
 	// R3: a DM / group DM lead has no server: "Direct Message · <who wrote it>"
 	const where = lead.guild_id
 		? [lead.server_name, lead.channel_name ? `#${lead.channel_name}` : null].filter(Boolean).join(" · ")
-		: [lead.server_name || t("Direct Message", "Pesan langsung"), lead.channel_name, lead.author_name].filter(Boolean).join(" · ");
+		: [lead.server_name || "Direct Message", lead.channel_name, lead.author_name].filter(Boolean).join(" · ");
 	return (
 		<li className={`lead ${lead.status}`} data-testid="lead" data-verdict={lead.verdict || ""} data-state={lead.state} data-id={lead.id}>
 			<h3 className="lead-title">{lead.work_summary || lead.thread_title || lead.body.split("\n")[0].slice(0, 140)}</h3>
@@ -83,46 +82,46 @@ function LeadCard({ lead, onUpdate }: { lead: Lead; onUpdate: (l: Lead) => void 
 			</div>
 			<div className="row gap wrap result-tags">
 					{lead.verdict === "approved" && lead.tier && <span className={`tier t${lead.tier}`}>{lead.tier === 4 ? "EMBER" : `T${lead.tier}`}</span>}
-					{lead.verdict === "rejected" && <span className="tag bad">{t("rejected", "ditolak")}</span>}
+					{lead.verdict === "rejected" && <span className="tag bad">rejected</span>}
 					{lead.state !== "judged" && <span className="tag">{lead.state === "failed" ? "gagal" : "antri"}</span>}
 					{labels(lead).map((l) => (
 						<span key={l} className="tag warn">
 							{l}
 						</span>
 					))}
-					{lead.status !== "new" && <span className="tag ok">{lead.status === "contacted" ? t("contacted", "sudah dihubungi") : t("ignored", "diabaikan")}</span>}
+					{lead.status !== "new" && <span className="tag ok">{lead.status === "contacted" ? "contacted" : "ignored"}</span>}
 			</div>
 			{lead.reason && <p className="lead-reason">{lead.reason}</p>}
-			{lead.error_code && lead.state !== "judged" && <p className="notice warn small">{text(CODE_TEXT[lead.error_code]) || lead.error_code}</p>}
+			{lead.error_code && lead.state !== "judged" && <p className="notice warn small">{CODE_TEXT[lead.error_code] || lead.error_code}</p>}
 			{open && <pre className="lead-body">{lead.body}</pre>}
-			{error && <p className="notice bad small">{text(error)}</p>}
+			{error && <p className="notice bad small">{error}</p>}
 			<div className="row gap wrap result-actions">
 				<button className="btn ghost small" type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-					{open ? t("Hide message", "Tutup isi") : t("View message", "Lihat isi")}
+					{open ? "Hide message" : "View message"}
 				</button>
 				{lead.url && (
 					<a className="btn ghost small" href={lead.url} target="_blank" rel="noopener noreferrer">
-						<Icon name="external" />{t(" Open in Discord", " Buka di Discord")}
+						<Icon name="external" />{" Open in Discord"}
 					</a>
 				)}
 				{lead.status !== "contacted" && (
 					<button className="btn small" type="button" onClick={() => setStatus("contacted")} data-testid="lead-contacted">
-						{t("Mark contacted", "Sudah dihubungi")}
+						Mark contacted
 					</button>
 				)}
 				{lead.status !== "ignored" && (
 					<button className="btn ghost small" type="button" onClick={() => setStatus("ignored")} data-testid="lead-ignore">
-						{t("Ignore", "Abaikan")}
+						Ignore
 					</button>
 				)}
 				{lead.status !== "new" && (
 					<button className="btn ghost small" type="button" onClick={() => setStatus("new")}>
-						{t("Restore", "Kembalikan")}
+						Restore
 					</button>
 				)}
 				{lead.state === "failed" && (
 					<button className="btn ghost small" type="button" onClick={retry}>
-						{t("Try again", "Coba lagi")}
+						Try again
 					</button>
 				)}
 			</div>
@@ -135,7 +134,7 @@ export function LeadsPage({ status, refresh }: { status: Status | null; refresh?
 	const [statusFilter, setStatusFilter] = useState<"" | Lead["status"]>("");
 	const [items, setItems] = useState<Lead[]>([]);
 	const [counts, setCounts] = useState<Counts | null>(null);
-	const [loadError, setLoadError] = useState<LocalizedMessage | null>(null);
+	const [loadError, setLoadError] = useState<string | null>(null);
 
 	const load = useCallback(
 		async (background = false) => {
@@ -181,48 +180,48 @@ export function LeadsPage({ status, refresh }: { status: Status | null; refresh?
 		<div className="stack">
 			<section className="card">
 				<div className="row between wrap section-toolbar">
-					<SectionHeading icon="leads" title={t("Leads inbox", "Kotak masuk leads")} />
-					<a href="#/live?watch=1" className="btn"><Icon name="settings" />{t(" Manage lead sources", " Atur sumber leads")}</a>
+					<SectionHeading icon="leads" title={"Leads inbox"} />
+					<a href="#/live?watch=1" className="btn"><Icon name="settings" />{" Manage lead sources"}</a>
 				</div>
 				{!aiReady && (
 					<p className="notice warn" data-testid="ai-missing">
-						{t("The Claude account is unavailable. New posts will be queued. ", "Akun Claude belum siap. Post baru masuk antrean. ")}<a href="#/pengaturan">{t("Check the active account", "Periksa akun yang dipakai")}</a>
+						{"The Claude account is unavailable. New posts will be queued. "}<a href="#/pengaturan">Check the active account</a>
 					</p>
 				)}
 				{quota && (
 					<p className="muted small quota" data-testid="ai-quota">
-						{t("AI calls: ", "Panggilan AI: ")}{quota.hour.used}/{quota.hour.cap}{t(" per hour · ", " per jam · ")}{quota.day.used}/{quota.day.cap}{t(" per 24 hours", " per 24 jam")}
+						{"AI calls: "}{quota.hour.used}/{quota.hour.cap}{" per hour · "}{quota.day.used}/{quota.day.cap}{" per 24 hours"}
 					</p>
 				)}
 				{quota?.capped && (
 					<p className="notice warn" data-testid="ai-capped">
-						{t("The AI quota was reached (", "Kuota AI tercapai (")}{quota.cappedBy === "day" ? t("{0}/{1} per 24 hours", "{0}/{1} per 24 jam", quota.day.used, quota.day.cap) : t("{0}/{1} per hour", "{0}/{1} per jam", quota.hour.used, quota.hour.cap)}{t("). Review is paused", "). Penilaian berhenti dulu")}
-						{quota.resumesAt ? t("and will resume at about {0}", ", lanjut otomatis sekitar {0}", clock(quota.resumesAt)) : ""}{t(". New posts still appear in Queued.", ". Post baru tetap dicatat di Antrian.")}
+						The AI quota was reached ({quota.cappedBy === "day" ? `${quota.day.used}/${quota.day.cap} per 24 hours` : `${quota.hour.used}/${quota.hour.cap} per hour`}). Review is paused
+						{quota.resumesAt ? `and will resume at about ${clock(quota.resumesAt)}` : ""}. New posts still appear in Queued.
 					</p>
 				)}
 				{breaker && (
 					<p className="notice warn" data-testid="ai-paused">
-						{t("The AI service had a problem (", "Layanan AI sedang bermasalah (")}{text(CODE_TEXT[breaker.code]) || breaker.code}{t("). Review is paused until ", "). Penilaian dijeda sampai ")}{clock(breaker.until)}{t(". Solo will then retry one post.", ", lalu dicoba satu post dulu. Tidak ada percobaan yang hangus.")}
+						The AI service had a problem ({CODE_TEXT[breaker.code] || breaker.code}{"). Review is paused until "}{clock(breaker.until)}. Solo will then retry one post.
 					</p>
 				)}
 				<div className="row gap wrap list-toolbar">
-					<div className="seg" role="group" aria-label={t("View", "Tampilan")}>
+					<div className="seg" role="group" aria-label={"View"}>
 						{VIEWS.map(([v, label]) => (
 							<button key={v} type="button" aria-pressed={view === v} className={view === v ? "active" : ""} onClick={() => setView(v)} data-testid={`view-${v}`}>
-								{text(label)}{counts && <span className="seg-count">{counts[v]}</span>}
+								{label}{counts && <span className="seg-count">{counts[v]}</span>}
 							</button>
 						))}
 					</div>
-					<select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)} aria-label={t("Follow-up status", "Status tindak lanjut")}>
-						<option value="">{t("All statuses", "Semua status")}</option>
-						<option value="new">{t("New", "Baru")}</option>
-						<option value="contacted">{t("Contacted", "Sudah dihubungi")}</option>
-						<option value="ignored">{t("Ignored", "Diabaikan")}</option>
+					<select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)} aria-label={"Follow-up status"}>
+						<option value="">All statuses</option>
+						<option value="new">New</option>
+						<option value="contacted">Contacted</option>
+						<option value="ignored">Ignored</option>
 					</select>
 				</div>
-				{loadError && <p className="notice bad" role="alert">{text(loadError)} <button className="text-button" type="button" onClick={() => void load()}>{t("Try again", "Coba lagi")}</button></p>}
+				{loadError && <p className="notice bad" role="alert">{loadError} <button className="text-button" type="button" onClick={() => void load()}>Try again</button></p>}
 				{items.length === 0 ? (
-					!loadError && (counts ? <EmptyState icon="leads" title={t("No leads in this view", "Belum ada leads di tampilan ini")}>{t("Enable Leads for the channels or DMs you want Claude to review.", "Centang Leads pada channel atau DM yang ingin dinilai.")}</EmptyState> : <p className="muted" role="status">{t("Loading leads…", "Memuat leads…")}</p>)
+					!loadError && (counts ? <EmptyState icon="leads" title={"No leads in this view"}>Enable Leads for the channels or DMs you want Claude to review.</EmptyState> : <p className="muted" role="status">Loading leads…</p>)
 				) : (
 					<ul className="leads" data-testid="leads">
 						{items.map((l) => (
@@ -232,8 +231,8 @@ export function LeadsPage({ status, refresh }: { status: Status | null; refresh?
 				)}
 				{status?.leadFilter.version && (
 					<details className="technical-details">
-						<summary>{t("Leads filter details", "Detail filter lead")}</summary>
-						<p className="muted small">{t("Version ", "Versi ")}{status.leadFilter.version} · {status.leadFilter.model}{t(" · reasoning effort ", " · tingkat penalaran ")}{status.leadFilter.effort}</p>
+						<summary>Leads filter details</summary>
+						<p className="muted small">{"Version "}{status.leadFilter.version} · {status.leadFilter.model}{" · reasoning effort "}{status.leadFilter.effort}</p>
 					</details>
 				)}
 			</section>

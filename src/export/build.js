@@ -274,6 +274,10 @@ export async function buildArchive(job, { progress, signal, retryMedia = false }
   };
 
   // ---- the zip ----
+  const name = zipNameFor(acc.username);
+  const zipName = partialArchive ? name.replace(/\.zip$/, "-parsial.zip") : name;
+  const folder = zipName.slice(0, -4);
+  const entryPath = (relative) => `${folder}/${relative}`;
   fs.mkdirSync(config.exportDir, { recursive: true });
   const partial = path.join(config.exportDir, `${job.id}.zip.partial`);
   const zip = new yazl.ZipFile();
@@ -309,15 +313,16 @@ export async function buildArchive(job, { progress, signal, retryMedia = false }
   zip.outputStream.pipe(out);
 
   const viewerFile = (name) => fs.readFileSync(path.join(VIEWER_DIR, name));
-  zip.addBuffer(viewerFile("index.html"), "index.html");
-  zip.addBuffer(viewerFile("viewer.js"), "assets/viewer.js");
-  zip.addBuffer(viewerFile("viewer.css"), "assets/viewer.css");
-  zip.addBuffer(Buffer.from(js("window.SOLO_ARCHIVE.manifest", manifest)), "data/manifest.js");
-  zip.addBuffer(Buffer.from(js("window.SOLO_ARCHIVE.users", users)), "data/users.js");
-  zip.addBuffer(Buffer.from(readme(manifest)), "README.txt");
-  zip.addBuffer(Buffer.from(JSON.stringify({ ...acc, exportedAt: manifest.generatedAt }, null, 2)), "json/account.json");
-  zip.addBuffer(Buffer.from(JSON.stringify(guildRows.map((g) => ({ id: g.id, name: g.name, present: g.present, raw: g.raw })), null, 2)), "json/guilds.json");
-  zip.addBuffer(
+  const addBuffer = (data, relative) => zip.addBuffer(data, entryPath(relative));
+  addBuffer(viewerFile("index.html"), "index.html");
+  addBuffer(viewerFile("viewer.js"), "assets/viewer.js");
+  addBuffer(viewerFile("viewer.css"), "assets/viewer.css");
+  addBuffer(Buffer.from(js("window.SOLO_ARCHIVE.manifest", manifest)), "data/manifest.js");
+  addBuffer(Buffer.from(js("window.SOLO_ARCHIVE.users", users)), "data/users.js");
+  addBuffer(Buffer.from(readme(manifest)), "README.txt");
+  addBuffer(Buffer.from(JSON.stringify({ ...acc, exportedAt: manifest.generatedAt }, null, 2)), "json/account.json");
+  addBuffer(Buffer.from(JSON.stringify(guildRows.map((g) => ({ id: g.id, name: g.name, present: g.present, raw: g.raw })), null, 2)), "json/guilds.json");
+  addBuffer(
     Buffer.from(
       JSON.stringify(
         cursors.map((c) => ({ id: c.id, kind: c.kind, type: c.type, name: c.name, guildId: c.guild_id, parentId: c.parent_id, exportState: c.state, error: c.error, raw: c.raw,
@@ -330,10 +335,10 @@ export async function buildArchive(job, { progress, signal, retryMedia = false }
     ),
     "json/channels.json"
   );
-  zip.addBuffer(Buffer.from(JSON.stringify(userRows.map((u) => u.raw ?? { id: u.id, username: u.username }), null, 2)), "json/users.json");
+  addBuffer(Buffer.from(JSON.stringify(userRows.map((u) => u.raw ?? { id: u.id, username: u.username }), null, 2)), "json/users.json");
   const { rows: rels } = await q("SELECT user_id::text, type, nickname, since FROM relationship ORDER BY type, user_id");
-  zip.addBuffer(Buffer.from(JSON.stringify(rels, null, 2)), "json/relationships.json");
-  zip.addBuffer(
+  addBuffer(Buffer.from(JSON.stringify(rels, null, 2)), "json/relationships.json");
+  addBuffer(
     Buffer.from(JSON.stringify({ format: manifest.format, app: manifest.app, jobId: job.id, options: manifest.options, partial: partialArchive, counts, startedAt: job.started_at, builtAt: manifest.generatedAt }, null, 2)),
     "json/export.json"
   );
@@ -347,7 +352,7 @@ export async function buildArchive(job, { progress, signal, retryMedia = false }
     const iterator = scanChannel(job.id, c.id);
     for (let n = 1; n <= pages; n += 1) {
       const pageNo = n;
-      zip.addReadStreamLazy(`data/c/${c.id}/${pageNo}.js`, { compress: true }, (cb) => {
+      zip.addReadStreamLazy(entryPath(`data/c/${c.id}/${pageNo}.js`), { compress: true }, (cb) => {
         const gen = async function* () {
           if (signal?.aborted) throw new Error("cancelled");
           const messages = [];
@@ -363,7 +368,7 @@ export async function buildArchive(job, { progress, signal, retryMedia = false }
         cb(null, guarded(Readable.from(gen(), { objectMode: false })));
       });
     }
-    zip.addReadStreamLazy(`json/messages/${c.id}.jsonl`, { compress: true }, (cb) => {
+    zip.addReadStreamLazy(entryPath(`json/messages/${c.id}.jsonl`), { compress: true }, (cb) => {
       const gen = async function* () {
         for await (const row of scanChannel(job.id, c.id)) {
           const raw = row.raw;
@@ -380,7 +385,7 @@ export async function buildArchive(job, { progress, signal, retryMedia = false }
     });
   }
   for (const [rel, abs] of files) {
-    zip.addReadStreamLazy(rel, { compress: false }, (cb) => cb(null, guarded(fs.createReadStream(abs))));
+    zip.addReadStreamLazy(entryPath(rel), { compress: false }, (cb) => cb(null, guarded(fs.createReadStream(abs))));
   }
   zip.end();
   try {
@@ -391,8 +396,6 @@ export async function buildArchive(job, { progress, signal, retryMedia = false }
   } finally {
     signal?.removeEventListener("abort", onAbort);
   }
-  const name = zipNameFor(acc.username);
-  const zipName = partialArchive ? name.replace(/\.zip$/, "-parsial.zip") : name;
   const sha256 = hash.digest("hex");
   // Publish the version in PostgreSQL after the file is complete. The old version stays available until then.
   const finalPath = path.join(config.exportDir, `${job.id}.${sha256}.zip`);
@@ -434,8 +437,8 @@ function readme(manifest) {
       `Media dilewati / Skipped media: ${manifest.counts.mediaSkipped}`,
     ] : []),
     "",
-    "CARA BUKA: ekstrak ZIP ini, lalu buka index.html di browser (tidak butuh internet).",
-    "HOW TO OPEN: unzip, then open index.html in a browser (works offline).",
+    "Ekstrak ZIP ini, lalu buka index.html di dalam folder hasil ekstraksi (bisa offline).",
+    "Extract this ZIP, then open index.html inside the extracted folder in a browser (works offline).",
     "",
     "Isi / contents:",
     "  index.html, assets/        penampil arsip (viewer)",
