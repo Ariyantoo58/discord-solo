@@ -25,8 +25,9 @@
 // - Reads for unwatched server channels stop at lowSharePercent of the monitor's share (DMs + watched keep room).
 import config from "../config.js";
 import { q } from "../db/pool.js";
+import { readForumStarterInBrowser } from "../engine/browser-history.js";
 import { canReadHistory } from "../engine/permissions.js";
-import { ACCOUNT_FLAG_CODES } from "../engine/reader.js";
+import { ACCOUNT_FLAG_CODES, ReaderError } from "../engine/reader.js";
 import log from "../log.js";
 import { getAccount, markChannelSeenUpTo, needsForumStarter, snowflakeFromTime, upsertChannels } from "../store/discord-store.js";
 import { getSetting } from "../store/settings.js";
@@ -44,6 +45,8 @@ const STOPS = new Set(["read_budget", "unauthorized", ...ACCOUNT_FLAG_CODES]);
 const MAX_ERROR_TURNS = 3;
 const PRUNE_EVERY_MS = 3600_000;
 const COVERED_MAX = 200_000;
+const FORUM_SCAN_MS = 30_000;
+const FORUM_API_FALLBACK = new Set(["history_timeout", "history_no_progress", "history_invalid_response", "history_transport"]);
 
 const big = (v) => BigInt(v);
 const maxId = (...ids) => ids.filter(Boolean).reduce((a, b) => (a === null || big(b) > big(a) ? String(b) : a), null);
@@ -63,6 +66,7 @@ export class Catchup {
     bigServersInScope = () => true,
     largeThreshold = config.discord.largeGuildMemberThreshold,
     timings = config.catchup,
+    readForumStarter = readForumStarterInBrowser,
   }) {
     this.session = session;
     this.hub = hub;
@@ -71,11 +75,14 @@ export class Catchup {
     this.storeAll = storeAll;
     this.bigServersInScope = bigServersInScope;
     this.largeThreshold = largeThreshold;
-    this.t = { ...config.catchup, ...timings };
+    this.readForumStarter = readForumStarter;
+    this.t = { forumScanMs: FORUM_SCAN_MS, ...config.catchup, ...timings };
     this._running = null;
     this._timer = null;
     this._stopped = false;
     this._forumScans = new Set(); // watched forum / media channel ids to list once (new posts while away)
+    this._forumScanDue = false;
+    this._lastScheduledForumId = "0";
     this._sessionStart = null; // when this session's READY was applied (messages received before it = "before")
     this._covered = new Set(); // channel ids measured since that READY (their stored messages have no hole)
     this._prunedAt = 0;
@@ -238,13 +245,16 @@ export class Catchup {
 
   start() {
     this._stopped = false;
+    this._scheduleForumScan();
     this._timer = setInterval(() => this.kick(), this.t.idleMs);
     this._timer.unref?.();
   }
 
   stop() {
     this._stopped = true;
+    this._forumStarterAbort?.abort();
     clearInterval(this._timer);
+    clearTimeout(this._forumScanTimer);
     clearTimeout(this._resumeTimer);
   }
 
@@ -284,12 +294,17 @@ export class Catchup {
         return;
       }
       // watched forums only (priority 2): allowed while storage pauses unwatched channels
-      if (this._forumScans.size) {
-        const id = this._forumScans.values().next().value;
-        this._forumScans.delete(id);
-        const scanned = await this._guard(() => this._scanForum(id));
+      let forumId = this._forumScans.values().next().value;
+      if (!forumId && this._forumScanDue) {
+        this._scheduleForumScan();
+        forumId = await this._nextWatchedForum();
+      }
+      if (forumId) {
+        this._forumScans.delete(forumId);
+        const scanned = await this._guard(() => this._scanForum(forumId));
+        this._scheduleForumScan();
         if (scanned === "stop") {
-          this._forumScans.add(id); // not lost: scanned when the worker goes again
+          this._forumScans.add(forumId); // not lost: scanned when the worker goes again
           return;
         }
         continue;
@@ -310,6 +325,32 @@ export class Catchup {
       const done = await this._guard(() => this._turn(rows[0]), rows[0]);
       if (done === "stop") return;
     }
+  }
+
+  _scheduleForumScan() {
+    clearTimeout(this._forumScanTimer);
+    this._forumScanDue = false;
+    if (this._stopped) return;
+    this._forumScanTimer = setTimeout(() => {
+      this._forumScanDue = true;
+      this.kick();
+    }, this.t.forumScanMs);
+    this._forumScanTimer.unref?.();
+  }
+
+  /** Scan one watched forum per interval, rotating even when a forum has no new activity. */
+  async _nextWatchedForum() {
+    const { rows } = await q(
+      `SELECT c.id::text FROM watch w
+         JOIN channel c ON c.id = w.channel_id
+         JOIN guild g ON g.id = c.guild_id
+        WHERE c.kind = 'guild' AND c.type = ANY($2::int[]) AND c.deleted_at IS NULL AND g.present
+        ORDER BY (c.id <= $1::bigint), c.id LIMIT 1`,
+      [this._lastScheduledForumId, [...FORUM_TYPES]]
+    );
+    const id = rows[0]?.id;
+    if (id) this._lastScheduledForumId = id;
+    return id;
   }
 
   /** Read gaps are kept a week (the Account numbers), then dropped. */
@@ -361,25 +402,24 @@ export class Catchup {
   }
 
   async _turn(gap) {
+    if (gap.reason === "forum_starter") return this._turnForumStarter(gap);
     const reader = this.session.reader;
-    const forumStarter = gap.reason === "forum_starter";
-    const pageSize = forumStarter ? 1 : this.t.pageSize;
-    const until = forumStarter ? gap.channel_id : gap.until_id;
+    const pageSize = this.t.pageSize;
+    const until = gap.until_id;
     let cursor = gap.cursor_id || (until ? (big(until) + 1n).toString() : null);
     let pages = gap.pages;
     let fetched = gap.fetched;
-    let finished = forumStarter && !(await needsForumStarter(gap.channel_id)) ? "done" : null;
+    let finished = null;
     let newest = null;
     let stopped = false;
-    for (let i = 0; !finished && i < this.t.pagesPerTurn; i += 1) {
+    for (let i = 0; i < this.t.pagesPerTurn; i += 1) {
       // the storage guard may have changed since this gap was picked: a page that could not be stored is not read
       if (gap.priority > this.maxPriority()) {
         stopped = true;
         break;
       }
       const res = await reader.get(`/channels/${gap.channel_id}/messages`, { limit: pageSize, ...(cursor ? { before: cursor } : {}) }, { budget: "monitor" });
-      this.stats.reads += 1;
-      this.stats.lastAt = new Date().toISOString();
+      this._noteRead();
       if (res.status === 403 || res.status === 404 || NO_ACCESS_CODES.has(res.discordCode)) {
         finished = "no_access";
         break;
@@ -394,14 +434,9 @@ export class Catchup {
         return;
       }
       const batch = [...res.data].sort((a, b) => (big(b.id) > big(a.id) ? 1 : big(b.id) < big(a.id) ? -1 : 0));
-      const fresh = forumStarter
-        ? batch.filter((m) => String(m.id) === gap.channel_id && String(m.channel_id) === gap.channel_id)
-        : batch.filter((m) => big(m.id) > big(gap.after_id) && (!until || big(m.id) <= big(until)));
+      const fresh = batch.filter((m) => big(m.id) > big(gap.after_id) && (!until || big(m.id) <= big(until)));
       if (fresh.length) {
-        const context = { guildId: gap.guild_id };
-        const result = forumStarter
-          ? await this.ingest.ingestForumStarter(fresh[0], context)
-          : await this.ingest.ingestBackfill([...fresh].reverse(), context);
+        const result = await this.ingest.ingestBackfill([...fresh].reverse(), { guildId: gap.guild_id });
         this.stats.stored += result.stored;
         if (result.skipped) {
           // the guard turned while this page was stored: keep the cursor before this page (it is read again later).
@@ -411,12 +446,12 @@ export class Catchup {
           stopped = true;
           break;
         }
-        if (!forumStarter) await this._discoverThreads(fresh, gap);
+        await this._discoverThreads(fresh, gap);
       }
       if (!newest && batch[0]) newest = String(batch[0].id);
       pages += 1;
       fetched += fresh.length;
-      if (forumStarter || batch.length < pageSize || fresh.length < batch.length) {
+      if (batch.length < pageSize || fresh.length < batch.length) {
         finished = "done";
         break;
       }
@@ -430,20 +465,77 @@ export class Catchup {
       return "gated";
     }
     if (finished) {
-      await q("UPDATE catchup_gap SET state = $2, pages = $3, fetched = $4, cursor_id = $5, updated_at = now() WHERE id = $1", [
-        gap.id,
-        finished,
-        pages,
-        fetched,
-        cursor,
-      ]);
-      if (!forumStarter) await markChannelSeenUpTo(gap.channel_id, until || newest);
-      this.stats.gapsDone += 1;
-      this.hub?.broadcast("catchup.progress", await this.status().catch(() => null));
-      return;
+      return this._finishGap(gap, { state: finished, pages, fetched, cursor, seenUntil: until || newest });
     }
     // more to read: the next turn of this gap comes after the other channels' turns (round robin by updated_at)
     await q("UPDATE catchup_gap SET cursor_id = $2, pages = $3, fetched = $4, updated_at = now() WHERE id = $1", [gap.id, cursor, pages, fetched]);
+  }
+
+  async _turnForumStarter(gap) {
+    const threadId = gap.channel_id;
+    if (!(await needsForumStarter(threadId))) return this._finishGap(gap);
+    if (this._stopped) return "stop";
+    if (gap.priority > this.maxPriority()) return "gated";
+    const { browser, reader } = this.session;
+    const controller = new AbortController();
+    const { signal } = controller;
+    this._forumStarterAbort = controller;
+    const started = Date.now();
+    try {
+      const result = await this.readForumStarter({
+        browser, reader, guildId: gap.guild_id, threadId, signal, onRead: () => this._noteRead(),
+      }).catch((error) => {
+        if (error.code === "browser_rate_limited") throw new ReaderError("rate_limited", error);
+        if (error.code === "history_server_error") throw new ReaderError("server_error", error);
+        if (!FORUM_API_FALLBACK.has(error.code)) throw error;
+        return { status: "missing", pages: 0 };
+      });
+      let pages = gap.pages + result.pages;
+      if (result.status === "no_access") return this._finishGap(gap, { state: "no_access", pages });
+      let message = result.message;
+      let method = "browser";
+      if (!message) {
+        // The Gateway may have filled this gap during navigation or scrolling.
+        if (!(await needsForumStarter(threadId))) return this._finishGap(gap, { pages });
+        if (signal.aborted || this._ready()) return "stop";
+        if (gap.priority > this.maxPriority()) return "gated";
+        method = "api";
+        const res = await reader.get(`/channels/${threadId}/messages`, { limit: 1, before: (big(threadId) + 1n).toString() }, { budget: "monitor", signal, retry: false });
+        this._noteRead();
+        if (res.status === 403 || res.status === 404 || NO_ACCESS_CODES.has(res.discordCode)) {
+          return this._finishGap(gap, { state: "no_access", pages });
+        }
+        if (res.status !== 200 || !Array.isArray(res.data)) throw new ReaderError("history_invalid_response");
+        pages += 1;
+        message = res.data.find((candidate) => candidate?.id === threadId && candidate.channel_id === threadId);
+        if (!message) throw new ReaderError("history_no_progress");
+      }
+      if (signal.aborted) return "stop";
+      const { stored, skipped } = await this.ingest.ingestForumStarter(message, { guildId: gap.guild_id });
+      this.stats.stored += stored;
+      if (skipped) {
+        if (gap.priority <= this.maxPriority()) await q("UPDATE catchup_gap SET priority = 3 WHERE id = $1", [gap.id]);
+        return "gated";
+      }
+      if (stored) clog.info("forum starter recovered", { threadId, method, pages, elapsedMs: Date.now() - started });
+      return this._finishGap(gap, { pages, fetched: gap.fetched + 1 });
+    } finally {
+      this._forumStarterAbort = null;
+    }
+  }
+
+  _noteRead() {
+    this.stats.reads += 1;
+    this.stats.lastAt = new Date().toISOString();
+  }
+
+  async _finishGap(gap, { state = "done", pages = gap.pages, fetched = gap.fetched, cursor = gap.cursor_id, seenUntil = null } = {}) {
+    await q("UPDATE catchup_gap SET state = $2, pages = $3, fetched = $4, cursor_id = $5, updated_at = now() WHERE id = $1", [
+      gap.id, state, pages, fetched, cursor,
+    ]);
+    if (seenUntil) await markChannelSeenUpTo(gap.channel_id, seenUntil);
+    this.stats.gapsDone += 1;
+    this.hub?.broadcast("catchup.progress", await this.status().catch(() => null));
   }
 
   /** A thread started in a caught-up channel (its message carries the thread, or a "thread created" system line). */
@@ -470,8 +562,9 @@ export class Catchup {
     }
   }
 
-  /** A watched forum / media channel: its newest posts, like the client opening it (one read). */
+  /** A watched forum / media channel: latest activity, including replies to existing posts. */
   async _scanForum(forumId) {
+    if (!isWatchedSync(forumId)) return;
     const info = await channelInfo(forumId);
     const res = await this.session.reader.get(
       `/channels/${forumId}/threads/search`,
