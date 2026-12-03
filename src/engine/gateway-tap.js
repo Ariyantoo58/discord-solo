@@ -205,7 +205,7 @@ export class GatewayTap extends EventEmitter {
     if (!this.healthy) this._unhealthySince = Date.now();
   }
 
-  /** The owner's "Coba sekarang" while offline: check the network now instead of at the next backoff step. */
+  /** The owner's "Retry now" while offline: check the network now instead of at the next backoff step. */
   probeNow() {
     if (this.phase !== "offline" || this._stopped) return false;
     clearTimeout(this._timers.restart);

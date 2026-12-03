@@ -79,7 +79,7 @@ export async function createApp({
     );
   });
 
-  // B6: Discord refused the account / IP: every read stopped (export, backfill), persisted, shown on Akun.
+  // B6: Discord refused the account / IP: every read stopped (export, backfill), persisted, shown on Account.
   const savedBlock = await getSetting(READER_BLOCK_SETTING);
   if (savedBlock?.code) {
     session.reader.setBlocked(savedBlock);

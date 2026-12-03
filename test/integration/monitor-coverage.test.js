@@ -191,7 +191,7 @@ describe("R1: big servers", () => {
     expect(status).toMatchObject({ opensLastHour: 1, maxOpensPerHour: 1, subscribed: 1 });
   });
 
-  it("REGRESSION: 'Pantau server besar juga' off = only big servers with a watched channel are opened", async () => {
+  it("REGRESSION: 'Monitor large servers too' off = only big servers with a watched channel are opened", async () => {
     await freshBig();
     expect((await h.http("/settings/monitor", { method: "PUT", body: { bigServers: false } })).status).toBe(200);
     const events = mockClicks();

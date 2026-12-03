@@ -83,7 +83,7 @@ function LeadCard({ lead, onUpdate }: { lead: Lead; onUpdate: (l: Lead) => void 
 			<div className="row gap wrap result-tags">
 					{lead.verdict === "approved" && lead.tier && <span className={`tier t${lead.tier}`}>{lead.tier === 4 ? "EMBER" : `T${lead.tier}`}</span>}
 					{lead.verdict === "rejected" && <span className="tag bad">rejected</span>}
-					{lead.state !== "judged" && <span className="tag">{lead.state === "failed" ? "gagal" : "antri"}</span>}
+					{lead.state !== "judged" && <span className="tag">{lead.state === "failed" ? "Failed" : "Queued"}</span>}
 					{labels(lead).map((l) => (
 						<span key={l} className="tag warn">
 							{l}
@@ -185,7 +185,7 @@ export function LeadsPage({ status, refresh }: { status: Status | null; refresh?
 				</div>
 				{!aiReady && (
 					<p className="notice warn" data-testid="ai-missing">
-						{"The Claude account is unavailable. New posts will be queued. "}<a href="#/pengaturan">Check the active account</a>
+						{"The Claude account is unavailable. New posts will be queued. "}<a href="#/settings">Check the active account</a>
 					</p>
 				)}
 				{quota && (

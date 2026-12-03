@@ -222,9 +222,9 @@ export function LivePage({ status, openWatch = false }: { status: Status | null;
 	const [more, setMore] = useState(true);
 	const [showPicker, setShowPicker] = useState(openWatch);
 	const pending = useRef<FeedItem[]>([]);
-	// a thread looked up after its first message was pushed: its names / "dipantau" for rows that arrive afterwards too
+	// a thread looked up after its first message was pushed: its names / watch status for rows that arrive afterwards too
 	const patches = useRef<Map<string, Partial<FeedItem>>>(new Map());
-	// review 2026-11-27: only the latest /feed answer counts (a filter switch or "Lebih lama" answered late is dropped),
+	// review 2026-11-27: only the latest /feed answer counts (a filter switch or "Load older messages" answered late is dropped),
 	// and messages pushed while it was on its way are kept when they are newer than its first row
 	const loadSeq = useRef(0);
 	const pushedSince = useRef<FeedItem[]>([]);
@@ -318,7 +318,7 @@ export function LivePage({ status, openWatch = false }: { status: Status | null;
 				pushedSince.current = pushedSince.current.map(gone);
 				setItems((prev) => prev.map(gone));
 			}),
-			// a thread Solo did not know was looked up: its names (and "dipantau") for the rows already shown
+			// a thread Solo did not know was looked up: its names (and watch status) for the rows already shown
 			socket.on("feed.channel", (c: { channelId: string; channelName: string | null; parentName: string | null; guildName: string | null; kind: string; watched: boolean; rootChannelId?: string }) => {
 				const patch: Partial<FeedItem> = { channelName: c.channelName, parentName: c.parentName, kind: c.kind, watched: c.watched, ...(c.guildName ? { guildName: c.guildName } : {}) };
 				if (c.kind === "thread" && c.rootChannelId) patch.parentId = c.rootChannelId;
@@ -411,7 +411,7 @@ export function LivePage({ status, openWatch = false }: { status: Status | null;
 				</p>
 				{status && status.connection.state !== "connected" && (
 					<p className="notice warn small">
-						{connectionLabel(status.connection)}{". Solo catches up on new messages after reconnecting to Discord. "}<a href="#/akun">Check Discord account</a>
+						{connectionLabel(status.connection)}{". Solo catches up on new messages after reconnecting to Discord. "}<a href="#/account">Check Discord account</a>
 					</p>
 				)}
 				{storage && storage.state !== "ok" && (

@@ -1,4 +1,4 @@
-// The live "Login ulang": shows the server-side Chrome login tab (JPEG frames over the websocket) and forwards the
+// The live "Sign in again": shows the server-side Chrome login tab (JPEG frames over the websocket) and forwards the
 // owner's pointer / wheel / keys / paste into it. Coordinates are normalized (0..1) to the frame. Leaner rewrite of
 // discord-app @ e373d018 src/hooks/useScreencastInput.ts (move coalescing, batched flush, paste as text, modifier
 // shortcuts without text).

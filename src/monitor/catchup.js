@@ -12,7 +12,7 @@
 //
 // Which channels: DMs / group DMs (not closed), watched channels and their threads, and (store-all) every other server
 // channel / thread the account can read (by its roles; "unknown" only when Solo has already stored messages there),
-// big servers only while "Pantau server besar juga" is on. Floor: nothing older than the account's first connect
+// big servers only while "Monitor large servers too" is on. Floor: nothing older than the account's first connect
 // (and, for unwatched server channels, than the moment store-all started) is caught up.
 //
 // Review 2026-11-27:
@@ -53,7 +53,7 @@ export class Catchup {
   /**
    * @param {object} deps
    * @param {object} deps.session          the DiscordSession (its reader + connection state)
-   * @param {() => boolean} [deps.bigServersInScope]  "Pantau server besar juga"
+   * @param {() => boolean} [deps.bigServersInScope]  "Monitor large servers too"
    */
   constructor({
     session,
@@ -312,7 +312,7 @@ export class Catchup {
     }
   }
 
-  /** Read gaps are kept a week (the Akun numbers), then dropped. */
+  /** Read gaps are kept a week (the Account numbers), then dropped. */
   async _prune() {
     if (Date.now() - this._prunedAt < PRUNE_EVERY_MS) return;
     this._prunedAt = Date.now();

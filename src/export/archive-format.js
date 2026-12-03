@@ -87,49 +87,49 @@ function customEmojiMap(texts, media) {
   return map;
 }
 
-/** Indonesian system line for non-content message types (the viewer shows it as-is, as text). */
+/** English system line for non-content message types (the viewer shows it as-is, as text). */
 export function systemLine(m, authorName, mentionName) {
-  const who = authorName || "Seseorang";
-  const target = mentionName || "seseorang";
+  const who = authorName || "Someone";
+  const target = mentionName || "someone";
   switch (m.type) {
     case 1:
-      return `${who} menambahkan ${target} ke grup.`;
+      return `${who} added ${target} to the group.`;
     case 2:
-      return `${who} mengeluarkan ${target} dari grup.`;
+      return `${who} removed ${target} from the group.`;
     case 3:
-      return `${who} memulai panggilan.`;
+      return `${who} started a call.`;
     case 4:
-      return `${who} mengganti nama channel: ${m.content || ""}`.trim();
+      return `${who} renamed the channel to ${m.content || ""}`.trim();
     case 5:
-      return `${who} mengganti ikon channel.`;
+      return `${who} changed the channel icon.`;
     case 6:
-      return `${who} menyematkan sebuah pesan.`;
+      return `${who} pinned a message.`;
     case 7:
-      return `${who} bergabung ke server.`;
+      return `${who} joined the server.`;
     case 8:
-      return `${who} mem-boost server.`;
+      return `${who} boosted the server.`;
     case 9:
     case 10:
     case 11:
-      return `${who} mem-boost server; server naik ke Level ${m.type - 8}.`;
+      return `${who} boosted the server to Level ${m.type - 8}.`;
     case 12:
-      return `${who} mengikuti channel ini.`;
+      return `${who} followed this channel.`;
     case 18:
-      return `${who} membuat thread: ${m.content || ""}`.trim();
+      return `${who} created a thread: ${m.content || ""}`.trim();
     case 21:
-      return "Pesan pembuka thread.";
+      return "Thread starter message.";
     case 22:
-      return "Pengingat undangan server.";
+      return "Server invitation reminder.";
     case 24:
-      return "Aksi AutoMod.";
+      return "AutoMod action.";
     case 27:
-      return `${who} memulai Stage.`;
+      return `${who} started a Stage.`;
     case 28:
-      return `${who} mengakhiri Stage.`;
+      return `${who} ended a Stage.`;
     case 46:
-      return "Hasil polling.";
+      return "Poll results.";
     default:
-      return `Pesan sistem (jenis ${m.type}).`;
+      return `System message (type ${m.type}).`;
   }
 }
 

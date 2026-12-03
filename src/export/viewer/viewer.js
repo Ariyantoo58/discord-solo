@@ -30,6 +30,7 @@
 
   // ============================================================================================ constants
   const FORMAT = 'discord-solo-archive/1';
+  const LOCALE = 'en-US';
   const ID_RE = /^[0-9]{1,25}$/;
   const MEDIA_RE = /^media\/[0-9a-f]{2}\/[0-9a-f]{64}\.[a-z0-9]{1,8}$/;
   const CHUNK_RE = /^data\/c\/[0-9]{1,25}\/[1-9][0-9]{0,8}\.js$/;
@@ -67,40 +68,40 @@
   ]);
   const MAX_INLINE_PIXELS = 40e6; // larger images (decompression bombs) are not decoded inline
 
-  const SKIP_LABEL = { too_large: 'terlalu besar', failed: 'gagal', disabled: 'dimatikan', blocked: 'diblokir' };
+  const SKIP_LABEL = { too_large: 'too large', failed: 'failed', disabled: 'disabled', blocked: 'blocked' };
   const STATUS = {
     no_access: {
-      short: 'tanpa akses',
-      title: 'Tidak ada akses',
+      short: 'no access',
+      title: 'No access',
       icon: 'lock',
-      text: 'Akun ini tidak punya izin membaca riwayat channel ini saat export, jadi pesannya tidak ikut tersimpan di arsip.',
-      partial: 'Akun ini kehilangan akses ke channel ini saat export; isi di bawah mungkin tidak lengkap.',
+      text: 'This account lacked permission to read this channel’s history during the export. The archive contains none of its messages.',
+      partial: 'This account lost access to this channel during the export. Its history may be incomplete.',
     },
     error: {
-      short: 'gagal',
-      title: 'Gagal diambil',
+      short: 'failed',
+      title: 'Could not retrieve messages',
       icon: 'alert',
-      text: 'Terjadi kesalahan saat mengambil pesan channel ini, jadi arsip tidak memuat pesannya.',
-      partial: 'Terjadi kesalahan saat mengambil channel ini; isi di bawah mungkin tidak lengkap.',
+      text: 'An error prevented Solo from retrieving messages for this channel.',
+      partial: 'An error interrupted the export of this channel. Its history may be incomplete.',
     },
     skipped: {
-      short: 'dilewati',
-      title: 'Dilewati',
+      short: 'skipped',
+      title: 'Skipped',
       icon: 'archive',
-      text: 'Channel ini tidak diambil saat export (di luar pilihan export, misalnya server, jenis channel atau rentang tanggal yang tidak dipilih).',
-      partial: 'Sebagian channel ini dilewati saat export; isi di bawah mungkin tidak lengkap.',
+      text: 'This channel was outside the selected export scope.',
+      partial: 'The export skipped part of this channel. Its history may be incomplete.',
     },
     empty: {
-      short: 'kosong',
-      title: 'Kosong',
+      short: 'empty',
+      title: 'Empty',
       icon: 'archive',
-      text: 'Tidak ada pesan di channel ini (untuk rentang waktu export).',
+      text: 'This channel has no messages in the export date range.',
       partial: '',
     },
   };
   const TYPE_LABEL = {
-    0: 'Channel teks', 2: 'Channel suara', 5: 'Channel pengumuman', 13: 'Stage', 15: 'Forum', 16: 'Channel media',
-    10: 'Thread pengumuman', 11: 'Thread', 12: 'Thread privat',
+    0: 'Text channel', 2: 'Voice channel', 5: 'Announcement channel', 13: 'Stage', 15: 'Forum', 16: 'Media channel',
+    10: 'Announcement thread', 11: 'Thread', 12: 'Private thread',
   };
 
   // ============================================================================================ small helpers
@@ -283,7 +284,7 @@
     let f = fmtCache.get(kind);
     if (!f) {
       try {
-        f = new Intl.DateTimeFormat(undefined, FORMATS[kind] || FORMATS.short);
+        f = new Intl.DateTimeFormat(LOCALE, FORMATS[kind] || FORMATS.short);
       } catch (e) {
         f = null;
       }
@@ -298,7 +299,7 @@
   let rtf = null;
   function relTime(d) {
     try {
-      rtf = rtf || new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+      rtf = rtf || new Intl.RelativeTimeFormat(LOCALE, { numeric: 'auto' });
       const diff = (d.getTime() - Date.now()) / 1000;
       const a = Math.abs(diff);
       const units = [['year', 31536000], ['month', 2592000], ['week', 604800], ['day', 86400], ['hour', 3600], ['minute', 60]];
@@ -311,7 +312,7 @@
   let nf = null;
   function num(n) {
     try {
-      nf = nf || new Intl.NumberFormat();
+      nf = nf || new Intl.NumberFormat(LOCALE);
       return nf.format(n);
     } catch (e) {
       return String(n);
@@ -328,7 +329,7 @@
     }
     let s;
     try {
-      s = new Intl.NumberFormat(undefined, { maximumFractionDigits: i === 0 ? 0 : 1 }).format(v);
+      s = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: i === 0 ? 0 : 1 }).format(v);
     } catch (e) {
       s = v.toFixed(i === 0 ? 0 : 1);
     }
@@ -408,7 +409,7 @@
       const info = baseInfo(x, x.type === 3 ? 'gdm' : 'dm');
       info.recipients = arr(x.recipients).filter(isId).slice(0, 50);
       if (!info.name) {
-        info.name = info.recipients.map((r) => userName(r)).join(', ') || (info.kind === 'gdm' ? 'Grup tanpa nama' : 'Pesan langsung');
+        info.name = info.recipients.map((r) => userName(r)).join(', ') || (info.kind === 'gdm' ? 'Unnamed group' : 'Direct messages');
       }
       CH.set(x.id, info);
       DMS.push(info);
@@ -420,12 +421,12 @@
     for (const raw of arr(MAN.guilds)) {
       const g = obj(raw);
       if (!g || !isId(g.id)) continue;
-      const guild = { id: g.id, name: str(g.name) || 'Server tanpa nama', icon: isImagePath(g.icon) ? g.icon : null, lost: g.lost === true, cats: [], loose: [], channels: 0 };
+      const guild = { id: g.id, name: str(g.name) || 'Unnamed server', icon: isImagePath(g.icon) ? g.icon : null, lost: g.lost === true, cats: [], loose: [], channels: 0 };
       const cats = new Map();
       for (const c of arr(g.categories)) {
         const cx = obj(c);
         if (!cx || !isId(cx.id) || cats.has(cx.id)) continue;
-        const cat = { id: cx.id, name: str(cx.name) || 'Kategori', channels: [], ensure: null };
+        const cat = { id: cx.id, name: str(cx.name) || 'Category', channels: [], ensure: null };
         cats.set(cx.id, cat);
         guild.cats.push(cat);
       }
@@ -483,7 +484,7 @@
   const hashCh = (id, page, msg) => '#/c/' + id + (page ? '/' + page + (msg ? '/' + msg : '') : '');
   const defaultHash = (info) => (info.pages > 0 && !isForumLike(info) ? hashCh(info.id, info.pages) : hashCh(info.id));
   function chPath(info) {
-    if (info.kind === 'dm' || info.kind === 'gdm') return 'Pesan Langsung';
+    if (info.kind === 'dm' || info.kind === 'gdm') return 'Direct Messages';
     const parts = [info.guild ? info.guild.name : ''];
     if (info.kind === 'thread' && info.parent) parts.push(info.parent.name);
     return parts.filter(Boolean).join(' › ');
@@ -1051,7 +1052,7 @@
     attr(node, 'role', 'button');
     attr(node, 'tabindex', '0');
     attr(node, 'aria-expanded', 'false');
-    attr(node, 'aria-label', 'Spoiler, tekan untuk membuka');
+    attr(node, 'aria-label', 'Reveal spoiler');
     const inner = el('span', 'spoiler-text');
     inner.inert = true;
     mdInline(s.slice(i + 2, j), inner, ctx, depth + 1);
@@ -1070,7 +1071,7 @@
     }
     if ((m = sticky(RE_CMD, s, i))) {
       const node = el('span', 'mention', '/' + m[1]);
-      attr(node, 'title', 'Perintah aplikasi');
+      attr(node, 'title', 'App command');
       return { node, end: i + m[0].length };
     }
     if (!ctx.noLinks && (m = sticky(RE_AUTOLINK, s, i))) {
@@ -1150,14 +1151,14 @@
     const u = user(id);
     const n = u ? str(u.n) || str(u.u) : '';
     const sp = el('span', 'mention', '@' + (n || 'unknown-user'));
-    attr(sp, 'title', u && str(u.u) ? '@' + str(u.u) : 'Pengguna ' + id);
+    attr(sp, 'title', u && str(u.u) ? '@' + str(u.u) : 'User ' + id);
     attr(sp, 'dir', 'auto');
     return sp;
   }
   function roleMention(id) {
     const n = roleName(id);
-    const sp = el('span', 'mention', '@' + (n || 'peran'));
-    attr(sp, 'title', 'Peran ' + id);
+    const sp = el('span', 'mention', '@' + (n || 'unknown-role'));
+    attr(sp, 'title', 'Role ' + id);
     attr(sp, 'dir', 'auto');
     return sp;
   }
@@ -1171,8 +1172,8 @@
       attr(n, 'dir', 'auto');
       return n;
     }
-    const sp = el('span', 'mention', '#channel-tidak-dikenal');
-    attr(sp, 'title', 'Channel ' + id + ' tidak ada di arsip');
+    const sp = el('span', 'mention', '#unknown-channel');
+    attr(sp, 'title', 'Channel ' + id + ' is missing from the archive');
     return sp;
   }
   function customEmoji(name, id, ctx) {
@@ -1242,14 +1243,14 @@
   }
   function pinBadge() {
     const b = el('span', 'pin-badge');
-    attr(b, 'title', 'Pesan disematkan');
-    b.append(icon('pin'), txt('disematkan'));
+    attr(b, 'title', 'Pinned message');
+    b.append(icon('pin'), txt('Pinned'));
     return b;
   }
-  const delBadge = () => badge('dihapus', 'badge-del', 'Pesan ini terlihat dihapus di Discord');
+  const delBadge = () => badge('deleted', 'badge-del', 'This message was marked as deleted in Discord');
   function editedMark(d) {
-    const s = el('span', 'edited', '(diedit)');
-    attr(s, 'title', 'Diedit ' + fmt(d, 'full'));
+    const s = el('span', 'edited', '(edited)');
+    attr(s, 'title', 'Edited ' + fmt(d, 'full'));
     return s;
   }
   function daySep(d) {
@@ -1299,7 +1300,7 @@
       count++;
     }
     list.textContent = '';
-    if (!count) list.appendChild(el('p', 'empty', 'Halaman ini kosong.'));
+    if (!count) list.appendChild(el('p', 'empty', 'This page is empty.'));
     list.appendChild(frag);
   }
 
@@ -1340,7 +1341,7 @@
       attr(nm, 'dir', 'auto');
       if (u && str(u.u)) attr(nm, 'title', '@' + str(u.u));
       head.appendChild(nm);
-      if (u && u.b === true) head.appendChild(badge('BOT', 'badge-bot', 'Akun bot'));
+      if (u && u.b === true) head.appendChild(badge('BOT', 'badge-bot', 'Bot account'));
       if (d) head.appendChild(timeEl(d, fmt(d, 'short'), 'msg-time'));
       if (pinned) head.appendChild(pinBadge());
       if (deleted) head.appendChild(delBadge());
@@ -1383,19 +1384,19 @@
     const box = el('div', 'msg-reply');
     box.appendChild(icon('reply', 'reply-ic'));
     if (ref.missing === true || !isId(ref.id)) {
-      box.appendChild(el('span', 'reply-missing', 'pesan asli tidak ada'));
+      box.appendChild(el('span', 'reply-missing', 'original message unavailable'));
       return box;
     }
     // Original in a channel that is not in the archive: preview only, nothing to jump to.
     const elsewhere = isId(ref.ch) && !CH.has(ref.ch);
     const btn = el(elsewhere ? 'span' : 'button', elsewhere ? 'reply-elsewhere' : 'reply-jump');
     if (elsewhere) {
-      attr(btn, 'title', 'Pesan asli ada di channel yang tidak ikut diarsipkan');
+      attr(btn, 'title', 'The original message is in a channel outside this archive');
     } else {
       attr(btn, 'type', 'button');
       attr(btn, 'data-ch', isId(ref.ch) ? ref.ch : chInfo.id);
       attr(btn, 'data-id', ref.id);
-      attr(btn, 'title', 'Lompat ke pesan yang dibalas');
+      attr(btn, 'title', 'Jump to the original message');
     }
     const u = user(ref.a);
     const name = isId(ref.a) ? userName(ref.a, '') : 'Unknown';
@@ -1404,7 +1405,7 @@
     attr(an, 'dir', 'auto');
     btn.appendChild(an);
     const snippet = str(ref.c).replace(/\s+/g, ' ').trim().slice(0, 200);
-    const rt = el('span', 'reply-text', snippet || '(lampiran)');
+    const rt = el('span', 'reply-text', snippet || '(attachment)');
     attr(rt, 'dir', 'auto');
     btn.appendChild(rt);
     box.appendChild(btn);
@@ -1416,7 +1417,7 @@
     if (!f) return null;
     const box = el('div', 'fw');
     const label = el('div', 'fw-label');
-    label.append(icon('forward'), txt('Diteruskan'));
+    label.append(icon('forward'), txt('Forwarded'));
     box.appendChild(label);
     const inner = el('div', 'fw-body');
     const c = str(f.c);
@@ -1427,10 +1428,10 @@
     const src = isId(f.ch) ? CH.get(f.ch) : null;
     if (src) {
       const a = linkHash(defaultHash(src), 'fw-src');
-      a.append(txt('dari ' + (src.kind === 'dm' || src.kind === 'gdm' ? '' : '#')), nameSpan(src.name, ''));
+      a.append(txt('from ' + (src.kind === 'dm' || src.kind === 'gdm' ? '' : '#')), nameSpan(src.name, ''));
       meta.appendChild(a);
     } else if (isId(f.ch)) {
-      meta.appendChild(el('span', '', 'dari channel lain'));
+      meta.appendChild(el('span', '', 'from another channel'));
     }
     const d = toDate(f.ts);
     if (d) meta.appendChild(timeEl(d, fmt(d, 'short'), ''));
@@ -1464,7 +1465,7 @@
       const info = el('div', 'att-info');
       info.appendChild(attName(name));
       const sk = typeof a.sk === 'string' && hasOwn(SKIP_LABEL, a.sk) ? SKIP_LABEL[a.sk] : '';
-      info.appendChild(el('div', 'att-note', sk ? 'File tidak diunduh (' + sk + ')' : 'File tidak tersedia di arsip'));
+      info.appendChild(el('div', 'att-note', sk ? 'File was not downloaded (' + sk + ')' : 'File unavailable in the archive'));
       if (sz !== null) info.appendChild(el('div', 'att-size', bytes(sz)));
       card.appendChild(info);
       return card;
@@ -1474,7 +1475,7 @@
     const h = nat(a.h);
     let node;
     if (IMG_EXT.has(ext) && w * h > MAX_INLINE_PIXELS) {
-      node = fileCard(p, name, sz, `Gambar sangat besar (${num(w)} × ${num(h)} piksel), tidak ditampilkan langsung.`);
+      node = fileCard(p, name, sz, `Preview unavailable for this large image (${num(w)} × ${num(h)} pixels).`);
     } else if (IMG_EXT.has(ext)) node = imageAttachment(p, name, a);
     else if (VIDEO_EXT.has(ext)) node = mediaAttachment('video', p, name, sz);
     else if (AUDIO_EXT.has(ext)) node = mediaAttachment('audio', p, name, sz);
@@ -1496,7 +1497,7 @@
     if (pageMedia++ < PAGE_MEDIA_PRELOAD) return real('metadata');
     const btn = el('button', 'btn media-placeholder');
     attr(btn, 'type', 'button');
-    btn.append(icon('next'), txt(tag === 'video' ? 'Putar video' : 'Putar audio'));
+    btn.append(icon('next'), txt(tag === 'video' ? 'Play video' : 'Play audio'));
     btn.addEventListener('click', () => {
       const m = real('metadata');
       btn.replaceWith(m);
@@ -1520,7 +1521,7 @@
     }
     const link = linkMedia(p, 'att-img-link');
     if (link) {
-      attr(link, 'title', name + ' (buka di tab baru)');
+      attr(link, 'title', name + ' (opens in a new tab)');
       link.appendChild(img);
       box.appendChild(link);
     } else {
@@ -1545,7 +1546,7 @@
     if (sz !== null) cap.appendChild(el('span', 'att-size', bytes(sz)));
     const open = linkMedia(p, 'att-open');
     if (open) {
-      open.textContent = 'Buka';
+      open.textContent = 'Open';
       cap.appendChild(open);
     }
     box.appendChild(cap);
@@ -1561,11 +1562,11 @@
     card.appendChild(info);
     const open = linkMedia(p, 'att-open btn-link');
     if (open) {
-      open.textContent = 'Buka';
-      attr(open, 'title', 'Buka ' + name + ' di tab baru');
+      open.textContent = 'Open';
+      attr(open, 'title', 'Open ' + name + ' in a new tab');
       card.appendChild(open);
     } else {
-      const note = el('div', 'att-note', 'Demi keamanan, jenis file ini tidak dibuka dari viewer. Lokasinya di folder arsip: ');
+      const note = el('div', 'att-note', 'Open this file type directly from the archive folder: ');
       note.appendChild(el('span', 'att-path', p));
       info.appendChild(note);
     }
@@ -1578,7 +1579,7 @@
     inner.appendChild(node);
     const cover = el('button', 'spoiler-cover');
     attr(cover, 'type', 'button');
-    attr(cover, 'aria-label', 'Tampilkan lampiran spoiler');
+    attr(cover, 'aria-label', 'Reveal spoiler attachment');
     cover.appendChild(el('span', 'spoiler-pill', 'SPOILER'));
     box.append(inner, cover);
     return box;
@@ -1616,7 +1617,7 @@
     const a = linkHttp(url, null, 'embed-remote-link');
     if (!a) return null;
     const row = el('div', 'embed-remote');
-    row.append(icon('link'), el('span', '', label + ' (tidak diunduh):'), a);
+    row.append(icon('link'), el('span', '', label + ' (not downloaded):'), a);
     return row;
   }
   function renderEmbed(e, emj) {
@@ -1638,11 +1639,11 @@
     // Image / gifv embeds without text render as the bare picture (like Discord).
     if ((ty === 'image' || ty === 'gifv') && !textual) {
       const src = (th && (isMedia(th.p) ? th : null)) || (im && (isMedia(im.p) ? im : null));
-      const pic = src ? embedPicture(src, 'embed-image', 'Gambar') : null;
+      const pic = src ? embedPicture(src, 'embed-image', 'Image') : null;
       box.classList.add('embed--bare');
       if (pic) box.appendChild(pic);
       else {
-        const row = remoteRow('Gambar', (th && th.u) || (im && im.u) || e.u);
+        const row = remoteRow('Image', (th && th.u) || (im && im.u) || e.u);
         if (row) box.appendChild(row);
       }
       return box;
@@ -1690,8 +1691,8 @@
       main.appendChild(grid);
     }
     if (im) {
-      const pic = embedPicture(im, 'embed-image', 'Gambar embed');
-      const node = pic || remoteRow('Gambar', im.u);
+      const pic = embedPicture(im, 'embed-image', 'Embedded image');
+      const node = pic || remoteRow('Image', im.u);
       if (node) main.appendChild(node);
     }
     if (vi) {
@@ -1726,10 +1727,10 @@
     for (const raw of arr(list).slice(0, 3)) {
       const s = obj(raw);
       if (!s) continue;
-      const name = str(s.n) || 'stiker';
+      const name = str(s.n) || 'sticker';
       if (isImagePath(s.p)) {
         const img = mediaEl('img', s.p, 'sticker');
-        attr(img, 'alt', 'Stiker: ' + name);
+        attr(img, 'alt', 'Sticker: ' + name);
         attr(img, 'title', name);
         attr(img, 'width', 160);
         attr(img, 'height', 160);
@@ -1737,7 +1738,7 @@
         parent.appendChild(img);
       } else {
         const box = el('div', 'sticker-missing');
-        box.appendChild(el('span', 'sticker-label', 'Stiker:'));
+        box.appendChild(el('span', 'sticker-label', 'Sticker:'));
         const n = el('span', 'sticker-name', name);
         attr(n, 'dir', 'auto');
         box.appendChild(n);
@@ -1771,14 +1772,14 @@
         chip.appendChild(el('span', 'reaction-emoji', label));
       }
       chip.appendChild(el('span', 'reaction-count', num(count)));
-      attr(chip, 'title', label + ': ' + num(count) + (r.me === true ? ' (termasuk akun ini)' : ''));
+      attr(chip, 'title', label + ': ' + num(count) + (r.me === true ? ' (including this account)' : ''));
       row.appendChild(chip);
     }
     parent.appendChild(row);
   }
   function renderPoll(p) {
     const box = el('div', 'poll');
-    const q = el('div', 'poll-q', str(p.q) || 'Polling');
+    const q = el('div', 'poll-q', str(p.q) || 'Poll');
     attr(q, 'dir', 'auto');
     box.appendChild(q);
     const answers = arr(p.ans).slice(0, 20).map(obj).filter(Boolean);
@@ -1800,10 +1801,10 @@
       ul.appendChild(li);
     }
     box.appendChild(ul);
-    const meta = el('div', 'poll-meta', 'Polling · ' + num(total) + ' suara');
+    const meta = el('div', 'poll-meta', 'Poll · ' + num(total) + ' votes');
     const exp = toDate(p.exp);
     if (exp) {
-      meta.appendChild(txt(exp.getTime() < Date.now() ? ' · selesai ' : ' · berakhir '));
+      meta.appendChild(txt(exp.getTime() < Date.now() ? ' · ended ' : ' · ends '));
       meta.appendChild(timeEl(exp, fmt(exp, 'short'), ''));
     }
     box.appendChild(meta);
@@ -1815,8 +1816,8 @@
     const name = str(th.n) || (info ? info.name : '') || 'thread';
     const count = nat(th.c) || (info ? info.count : 0);
     const node = info ? linkHash(defaultHash(info), 'thread-link') : el('span', 'thread-link');
-    node.append(icon('thread'), el('span', 'thread-link-label', 'Thread:'), nameSpan(name, 'thread-link-name'), txt(' — ' + num(count) + ' pesan'));
-    if (!info) node.appendChild(el('span', 'muted', '(tidak ada di arsip)'));
+    node.append(icon('thread'), el('span', 'thread-link-label', 'Thread:'), nameSpan(name, 'thread-link-name'), txt(' — ' + num(count) + ' messages'));
+    if (!info) node.appendChild(el('span', 'muted', '(missing from the archive)'));
     return node;
   }
 
@@ -1840,7 +1841,7 @@
   function searchField(id, placeholder, value) {
     const form = el('form', 'field');
     attr(form, 'role', 'search');
-    const lab = el('label', 'sr-only', 'Cari di seluruh arsip');
+    const lab = el('label', 'sr-only', 'Search the archive');
     attr(lab, 'for', id);
     const input = el('input');
     attr(input, 'id', id);
@@ -1852,8 +1853,8 @@
     input.value = value || '';
     const btn = el('button', 'icon-btn');
     attr(btn, 'type', 'submit');
-    attr(btn, 'aria-label', 'Cari');
-    attr(btn, 'title', 'Cari');
+    attr(btn, 'aria-label', 'Search');
+    attr(btn, 'title', 'Search');
     btn.appendChild(icon('search'));
     form.append(lab, input, btn);
     form.addEventListener('submit', (e) => {
@@ -1875,43 +1876,43 @@
     ui.app = app;
 
     const top = el('header', 'topbar');
-    ui.menuBtn = iconButton('menu', 'Buka menu', 'menu-btn');
+    ui.menuBtn = iconButton('menu', 'Open menu', 'menu-btn');
     attr(ui.menuBtn, 'aria-controls', 'sidebar');
     attr(ui.menuBtn, 'aria-expanded', 'false');
-    ui.topTitle = el('div', 'topbar-title', 'Arsip Discord');
+    ui.topTitle = el('div', 'topbar-title', 'Discord Archive');
     top.append(ui.menuBtn, ui.topTitle);
 
     const side = el('aside', 'sidebar');
     attr(side, 'id', 'sidebar');
-    attr(side, 'aria-label', 'Navigasi arsip');
+    attr(side, 'aria-label', 'Archive navigation');
     ui.side = side;
 
     const head = el('div', 'sb-head');
     const acc = linkHash('#/', 'sb-account');
-    const accName = str(ACCOUNT.globalName) || str(ACCOUNT.username) || 'Akun';
+    const accName = str(ACCOUNT.globalName) || str(ACCOUNT.username) || 'Account';
     acc.appendChild(avatar(ACCOUNT.avatar, accName, isId(ACCOUNT.id) ? ACCOUNT.id : accName, 'av-md'));
     const accText = el('span', 'sb-account-text');
     accText.appendChild(nameSpan(accName, 'sb-account-name'));
     const gen = toDate(MAN.generatedAt);
-    const sub = (str(ACCOUNT.username) ? '@' + str(ACCOUNT.username) : '') + (gen ? (str(ACCOUNT.username) ? ' · ' : '') + 'diekspor ' + fmt(gen, 'date') : '');
-    accText.appendChild(el('span', 'sb-account-sub', sub || 'Arsip Discord'));
+    const sub = (str(ACCOUNT.username) ? '@' + str(ACCOUNT.username) : '') + (gen ? (str(ACCOUNT.username) ? ' · ' : '') + 'exported ' + fmt(gen, 'date') : '');
+    accText.appendChild(el('span', 'sb-account-sub', sub || 'Discord Archive'));
     acc.appendChild(accText);
-    attr(acc, 'title', 'Ringkasan arsip');
-    ui.themeBtn = iconButton('moon', 'Ganti tema', 'theme-btn');
-    ui.closeBtn = iconButton('close', 'Tutup menu', 'sb-close');
+    attr(acc, 'title', 'Archive summary');
+    ui.themeBtn = iconButton('moon', 'Change theme', 'theme-btn');
+    ui.closeBtn = iconButton('close', 'Close menu', 'sb-close');
     head.append(acc, ui.themeBtn, ui.closeBtn);
 
     const tools = el('div', 'sb-tools');
-    const s = searchField('q', 'Cari di seluruh arsip…', '');
+    const s = searchField('q', 'Search the archive…', '');
     ui.searchInput = s.input;
     const filt = el('div', 'field');
     filt.appendChild(icon('filter', 'field-ic'));
-    const flab = el('label', 'sr-only', 'Saring nama channel');
+    const flab = el('label', 'sr-only', 'Filter by channel name');
     attr(flab, 'for', 'flt');
     const finput = el('input');
     attr(finput, 'id', 'flt');
     attr(finput, 'type', 'search');
-    attr(finput, 'placeholder', 'Saring nama channel…');
+    attr(finput, 'placeholder', 'Filter by channel name…');
     attr(finput, 'autocomplete', 'off');
     attr(finput, 'spellcheck', 'false');
     filt.append(flab, finput);
@@ -1921,16 +1922,16 @@
     const scroll = el('div', 'sb-scroll');
     ui.sbScroll = scroll;
     ui.tree = el('nav', 'sb-tree');
-    attr(ui.tree, 'aria-label', 'Percakapan dan channel');
+    attr(ui.tree, 'aria-label', 'Conversations and channels');
     ui.filterRes = el('nav', 'sb-filter');
-    attr(ui.filterRes, 'aria-label', 'Hasil saringan channel');
+    attr(ui.filterRes, 'aria-label', 'Channel filter results');
     ui.filterRes.hidden = true;
     scroll.append(ui.tree, ui.filterRes);
     side.append(head, tools, scroll);
 
     ui.backdrop = el('button', 'backdrop');
     attr(ui.backdrop, 'type', 'button');
-    attr(ui.backdrop, 'aria-label', 'Tutup menu');
+    attr(ui.backdrop, 'aria-label', 'Close menu');
     attr(ui.backdrop, 'tabindex', '-1');
 
     ui.main = el('main', 'main');
@@ -1951,7 +1952,7 @@
     if (info.status !== 'ok' && info.count === 0) return el('span', 'sb-status', STATUS[info.status].short);
     if (info.count === 0 && info.threads.length) return el('span', 'count', num(info.threads.length) + (isForumLike(info) ? ' post' : ' thread'));
     const c = el('span', 'count', num(info.count));
-    attr(c, 'title', num(info.count) + ' pesan');
+    attr(c, 'title', num(info.count) + ' messages');
     return c;
   }
   function itemAnchor(info, cls) {
@@ -1985,13 +1986,13 @@
     nav.textContent = '';
     const sec = el('section', 'sb-sec sb-sec-dms');
     const title = el('h2', 'sb-sec-title');
-    title.append(el('span', '', 'Pesan Langsung'), el('span', 'count', num(DMS.length)));
+    title.append(el('span', '', 'Direct Messages'), el('span', 'count', num(DMS.length)));
     sec.appendChild(title);
     const ul = el('ul', 'sb-list');
     for (const d of DMS.slice(0, DM_RENDER_LIMIT)) ul.appendChild(dmItem(d));
     sec.appendChild(ul);
     if (DMS.length > DM_RENDER_LIMIT) {
-      const more = el('button', 'sb-more', 'Tampilkan ' + num(DMS.length - DM_RENDER_LIMIT) + ' percakapan lagi');
+      const more = el('button', 'sb-more', 'Show ' + num(DMS.length - DM_RENDER_LIMIT) + ' more conversations');
       attr(more, 'type', 'button');
       more.addEventListener('click', () => {
         for (const d of DMS.slice(DM_RENDER_LIMIT)) ul.appendChild(dmItem(d));
@@ -2000,7 +2001,7 @@
       });
       sec.appendChild(more);
     }
-    if (!DMS.length) sec.appendChild(el('p', 'sb-empty', 'Tidak ada pesan langsung.'));
+    if (!DMS.length) sec.appendChild(el('p', 'sb-empty', 'No direct messages.'));
     nav.appendChild(sec);
     if (GUILDS.length) {
       const st = el('h2', 'sb-sec-title');
@@ -2017,7 +2018,7 @@
     attr(btn, 'type', 'button');
     attr(btn, 'aria-controls', 'g-' + g.id);
     btn.append(guildIcon(g), nameSpan(g.name, 'sb-guild-name'));
-    if (g.lost) btn.appendChild(badge('keluar', 'badge-lost', 'Akun ini sudah tidak ada di server ini'));
+    if (g.lost) btn.appendChild(badge('left', 'badge-lost', 'This account is no longer in this server'));
     btn.appendChild(icon('chevron', 'chev'));
     const body = el('div', 'sb-guild-body');
     attr(body, 'id', 'g-' + g.id);
@@ -2056,7 +2057,7 @@
       wrap.append(b, list);
       body.appendChild(wrap);
     }
-    if (!g.loose.length && !g.cats.length) body.appendChild(el('p', 'sb-empty', 'Tidak ada channel di arsip.'));
+    if (!g.loose.length && !g.cats.length) body.appendChild(el('p', 'sb-empty', 'No archived channels.'));
   }
   function channelList(channels) {
     const ul = el('ul', 'sb-list');
@@ -2080,7 +2081,7 @@
       const tb = el('button', 'sb-thr-toggle');
       attr(tb, 'type', 'button');
       attr(tb, 'aria-controls', 't-' + info.id);
-      attr(tb, 'aria-label', 'Tampilkan ' + n + ' ' + word + ' di ' + info.name);
+      attr(tb, 'aria-label', 'Show ' + num(n) + ' ' + word + (n === 1 ? '' : 's') + ' in ' + info.name);
       attr(tb, 'title', n + ' ' + word);
       tb.append(icon('chevron', 'chev'), el('span', '', num(n)));
       row.appendChild(tb);
@@ -2098,7 +2099,7 @@
         moreLi.remove();
         while (shown < target) ul.appendChild(threadItem(info.threads[shown++]));
         if (shown < n) {
-          moreBtn.textContent = 'Tampilkan ' + num(n - shown) + ' ' + word + ' lagi';
+          moreBtn.textContent = 'Show ' + num(n - shown) + ' more ' + word + (n - shown === 1 ? '' : 's');
           ul.appendChild(moreLi);
         }
       };
@@ -2123,8 +2124,8 @@
     const a = itemAnchor(t, 'sb-thread');
     attr(a, 'data-kind', String(t.type));
     a.append(icon('thread', 'ch-ic'), nameSpan(t.name));
-    if (t.archived) a.appendChild(badge('arsip', 'badge-arch', 'Thread diarsipkan'));
-    if (t.type === 12) a.appendChild(badge('privat', 'badge-arch', 'Thread privat'));
+    if (t.archived) a.appendChild(badge('archived', 'badge-arch', 'Archived thread'));
+    if (t.type === 12) a.appendChild(badge('private', 'badge-arch', 'Private thread'));
     a.appendChild(countLabel(t));
     li.appendChild(a);
     return li;
@@ -2174,9 +2175,9 @@
       }
     }
     const title = el('h2', 'sb-sec-title');
-    title.append(el('span', '', 'Hasil saringan'), el('span', 'count', num(hits.length) + (hits.length >= FILTER_MAX ? '+' : '')));
+    title.append(el('span', '', 'Filter results'), el('span', 'count', num(hits.length) + (hits.length >= FILTER_MAX ? '+' : '')));
     box.appendChild(title);
-    if (!hits.length) box.appendChild(el('p', 'sb-empty', 'Tidak ada channel yang cocok.'));
+    if (!hits.length) box.appendChild(el('p', 'sb-empty', 'No matching channels.'));
     const ul = el('ul', 'sb-list');
     for (const info of hits) {
       const li = el('li', 'sb-filter-item');
@@ -2254,7 +2255,7 @@
     else D.documentElement.removeAttribute('data-theme');
     if (ui.themeBtn) {
       const dark = effectiveTheme() === 'dark';
-      const label = dark ? 'Pakai tema terang' : 'Pakai tema gelap';
+      const label = dark ? 'Use light theme' : 'Use dark theme';
       attr(ui.themeBtn, 'aria-label', label);
       attr(ui.themeBtn, 'title', label);
       ui.themeBtn.replaceChildren(icon(dark ? 'sun' : 'moon'));
@@ -2275,8 +2276,8 @@
     ui.main.textContent = '';
     ui.main.appendChild(node);
     ui.main.scrollTop = 0;
-    D.title = (title ? title + ' · ' : '') + 'Arsip Discord';
-    ui.topTitle.textContent = title || 'Arsip Discord';
+    D.title = (title ? title + ' · ' : '') + 'Discord Archive';
+    ui.topTitle.textContent = title || 'Discord Archive';
   }
   function panel(iconName, title, text) {
     const p = el('section', 'panel');
@@ -2292,34 +2293,34 @@
     setActive(null);
     const view = el('div', 'view');
     const home = el('div', 'home');
-    const accName = str(ACCOUNT.globalName) || str(ACCOUNT.username) || 'Akun';
+    const accName = str(ACCOUNT.globalName) || str(ACCOUNT.username) || 'Account';
     const h = el('h1');
-    h.appendChild(txt('Arsip Discord: '));
+    h.appendChild(txt('Discord Archive: '));
     h.appendChild(nameSpan(accName, ''));
     home.appendChild(h);
     const app = obj(MAN.app) || {};
     const gen = toDate(MAN.generatedAt);
-    const intro = 'Diekspor' + (gen ? ' ' + fmt(gen, 'full') : '') + (str(app.name) ? ' dengan ' + str(app.name) + (str(app.version) ? ' ' + str(app.version) : '') : '') + '.';
+    const intro = 'Exported' + (gen ? ' ' + fmt(gen, 'full') : '') + (str(app.name) ? ' with ' + str(app.name) + (str(app.version) ? ' ' + str(app.version) : '') : '') + '.';
     home.appendChild(el('p', '', intro));
     const counts = obj(MAN.counts) || {};
     if (MAN.partial === true) {
       const skipped = [
-        nat(counts.partialChannels) && num(counts.partialChannels) + ' riwayat parsial',
-        nat(counts.failedThreadLists) && num(counts.failedThreadLists) + ' daftar thread gagal',
-        nat(counts.mediaSkipped) && num(counts.mediaSkipped) + ' file media dilewati',
+        nat(counts.partialChannels) && num(counts.partialChannels) + ' incomplete channel histories',
+        nat(counts.failedThreadLists) && num(counts.failedThreadLists) + ' failed thread listings',
+        nat(counts.mediaSkipped) && num(counts.mediaSkipped) + ' skipped media files',
       ].filter(Boolean);
-      home.appendChild(el('p', 'banner', 'Arsip parsial' + (skipped.length ? ' · ' + skipped.join(' · ') : '')));
+      home.appendChild(el('p', 'banner', 'Partial archive' + (skipped.length ? ' · ' + skipped.join(' · ') : '')));
     }
     const totalMsgs = Array.from(CH.values()).reduce((s, c) => s + c.count, 0);
     const threadCount = Array.from(CH.values()).filter((c) => c.kind === 'thread').length;
     const stats = [
-      ['Pesan', hasOwn(counts, 'messages') ? nat(counts.messages) : totalMsgs],
-      ['Pesan langsung', hasOwn(counts, 'dms') ? nat(counts.dms) : DMS.length],
+      ['Messages', hasOwn(counts, 'messages') ? nat(counts.messages) : totalMsgs],
+      ['Direct messages', hasOwn(counts, 'dms') ? nat(counts.dms) : DMS.length],
       ['Server', hasOwn(counts, 'guilds') ? nat(counts.guilds) : GUILDS.length],
       ['Channel', hasOwn(counts, 'channels') ? nat(counts.channels) : GUILDS.reduce((s, g) => s + g.channels, 0)],
       ['Thread', hasOwn(counts, 'threads') ? nat(counts.threads) : threadCount],
       ['File', nat(counts.media)],
-      ['Pengguna', hasOwn(counts, 'users') ? nat(counts.users) : Object.keys(USERS).length],
+      ['Users', hasOwn(counts, 'users') ? nat(counts.users) : Object.keys(USERS).length],
     ];
     const dl = el('dl', 'stats');
     for (const [k, v] of stats) {
@@ -2333,21 +2334,21 @@
     const row = (k, v) => kv.append(el('dt', '', k), el('dd', '', v));
     const from = toDate(opt.from);
     const to = toDate(opt.to);
-    row('Cakupan', opt.scope === 'range' ? 'Rentang tanggal' + (from ? ' dari ' + fmt(from, 'date') : '') + (to ? ' sampai ' + fmt(to, 'date') : '') : 'Semua pesan');
-    row('File media', opt.includeMedia === false ? 'Tidak ikut diunduh' : 'Ikut diunduh' + (nat(counts.mediaSkipped) ? ' (' + num(nat(counts.mediaSkipped)) + ' file tidak diunduh)' : ''));
-    row('Server', Array.isArray(opt.guildIds) ? num(opt.guildIds.length) + ' server dipilih' : 'Semua server');
+    row('Scope', opt.scope === 'range' ? 'Date range' + (from ? ' from ' + fmt(from, 'date') : '') + (to ? ' to ' + fmt(to, 'date') : '') : 'All messages');
+    row('Media files', opt.includeMedia === false ? 'Excluded' : 'Included' + (nat(counts.mediaSkipped) ? ' (' + num(nat(counts.mediaSkipped)) + ' files were not downloaded)' : ''));
+    row('Server', Array.isArray(opt.guildIds) ? num(opt.guildIds.length) + ' selected servers' : 'All servers');
     row('Format', str(MAN.format) || '?');
     home.appendChild(kv);
     if (str(MAN.format) && str(MAN.format) !== FORMAT) {
-      home.appendChild(el('p', 'banner', 'Format arsip ini (' + str(MAN.format) + ') lebih baru dari viewer ini; sebagian isi mungkin tidak tampil.'));
+      home.appendChild(el('p', 'banner', 'This archive uses format ' + str(MAN.format) + ', which is newer than this viewer supports. Some content may be missing.'));
     }
     home.appendChild(
-      el('p', 'muted', 'Pilih percakapan atau channel di samping, atau cari di seluruh arsip. Viewer ini berjalan sepenuhnya offline: tidak ada yang dikirim ke internet.'),
+      el('p', 'muted', 'Choose a conversation or channel in the sidebar, or search the archive. The viewer works entirely offline.'),
     );
     const actions = el('div', 'panel-actions');
     const sb = el('button', 'btn menu-open');
     attr(sb, 'type', 'button');
-    sb.append(icon('menu'), txt('Buka daftar channel'));
+    sb.append(icon('menu'), txt('Open channel list'));
     sb.addEventListener('click', openDrawer);
     if (isDrawerMode()) actions.appendChild(sb);
     if (actions.childNodes.length) home.appendChild(actions);
@@ -2358,12 +2359,12 @@
   function crumbs(info) {
     const c = el('div', 'crumbs');
     if (info.kind === 'dm' || info.kind === 'gdm') {
-      c.appendChild(el('span', '', 'Pesan Langsung'));
+      c.appendChild(el('span', '', 'Direct Messages'));
       return c;
     }
     if (info.guild) {
       c.appendChild(nameSpan(info.guild.name, ''));
-      if (info.guild.lost) c.appendChild(badge('keluar', 'badge-lost', 'Akun ini sudah tidak ada di server ini'));
+      if (info.guild.lost) c.appendChild(badge('left', 'badge-lost', 'This account is no longer in this server'));
     }
     if (info.cat) {
       c.appendChild(txt('›'));
@@ -2383,8 +2384,8 @@
     const h = el('h1', 'ch-title');
     h.appendChild(icon(chIcon(info)));
     h.appendChild(nameSpan(info.name, 'ch-title-text'));
-    if (info.archived) h.appendChild(badge('arsip', 'badge-arch', 'Thread diarsipkan'));
-    if (info.type === 12) h.appendChild(badge('privat', 'badge-arch', 'Thread privat'));
+    if (info.archived) h.appendChild(badge('archived', 'badge-arch', 'Archived thread'));
+    if (info.type === 12) h.appendChild(badge('private', 'badge-arch', 'Private thread'));
     if (info.nsfw) h.appendChild(badge('NSFW', '', 'Channel NSFW'));
     head.appendChild(h);
     if (info.tags.length) {
@@ -2405,30 +2406,31 @@
     if (info.kind === 'dm' || info.kind === 'gdm') {
       const names = info.recipients.map((r) => userName(r)).join(', ');
       if (names) {
-        const s = el('span', '', 'Dengan: ' + names);
+        const s = el('span', '', 'With: ' + names);
         attr(s, 'dir', 'auto');
         meta.appendChild(s);
       }
     } else {
       meta.appendChild(el('span', '', TYPE_LABEL[info.type] || 'Channel'));
     }
-    meta.appendChild(el('span', 'ch-count', num(info.count) + ' pesan'));
+    meta.appendChild(el('span', 'ch-count', num(info.count) + ' messages'));
     if (info.first && info.last) meta.appendChild(el('span', 'ch-range', fmt(info.first, 'date') + ' – ' + fmt(info.last, 'date')));
     head.appendChild(meta);
     if (info.historyStop === 'limit') {
       const limit = nat(obj(MAN.options)?.serverChannelLimit);
-      head.appendChild(el('p', 'banner', 'Arsip channel ini memuat maksimal ' + (limit ? num(limit) + ' ' : '') + 'pesan terbaru dalam rentang.'));
+      const scope = limit ? 'up to ' + num(limit) + ' of the most recent messages' : 'only the most recent messages';
+      head.appendChild(el('p', 'banner', 'This archive includes ' + scope + ' in the date range.'));
     }
-    if (info.historyStop === 'stalled') head.appendChild(el('p', 'banner', 'Riwayat channel ini tersimpan sebagian karena Discord berhenti mengirim halaman berikutnya.'));
+    if (info.historyStop === 'stalled') head.appendChild(el('p', 'banner', 'This channel’s history is incomplete because Discord stopped returning older pages.'));
     if (info.threadDiscovery && [info.threadDiscovery.active, info.threadDiscovery.archived].some((entry) => obj(entry)?.status === 'error')) {
-      head.appendChild(el('p', 'banner', 'Sebagian daftar thread di channel ini gagal dimuat.'));
+      head.appendChild(el('p', 'banner', 'Solo could not load some thread listings for this channel.'));
     }
     if (page) head.appendChild(pager(info, page, 'top'));
     return head;
   }
   function pager(info, page, where) {
     const nav = el('nav', 'pager ' + where);
-    attr(nav, 'aria-label', where === 'top' ? 'Halaman pesan' : 'Halaman pesan (bawah)');
+    attr(nav, 'aria-label', where === 'top' ? 'Message pages' : 'Message pages (bottom)');
     const mk = (label, iconName, target, intent, cls, iconFirst) => {
       const b = el('button', 'pg-btn ' + cls);
       attr(b, 'type', 'button');
@@ -2441,22 +2443,22 @@
       return b;
     };
     nav.append(
-      mk('Pertama', 'first', 1, 'top', 'pg-first', true),
-      mk('Lebih lama', 'prev', page - 1, 'bottom', 'pg-prev', true),
-      el('span', 'pg-label', 'Halaman ' + num(page) + ' dari ' + num(info.pages)),
-      mk('Lebih baru', 'next', page + 1, 'top', 'pg-next', false),
-      mk('Terakhir', 'last', info.pages, 'bottom', 'pg-last', false),
+      mk('First', 'first', 1, 'top', 'pg-first', true),
+      mk('Older', 'prev', page - 1, 'bottom', 'pg-prev', true),
+      el('span', 'pg-label', 'Page ' + num(page) + ' of ' + num(info.pages)),
+      mk('Newer', 'next', page + 1, 'top', 'pg-next', false),
+      mk('Last', 'last', info.pages, 'bottom', 'pg-last', false),
     );
     if (info.pages > 2 && where === 'top') {
       const form = el('form', 'pg-jump');
-      const lab = el('label', '', 'Ke halaman');
+      const lab = el('label', '', 'Go to page');
       const inp = el('input');
       attr(inp, 'type', 'number');
       attr(inp, 'min', 1);
       attr(inp, 'max', info.pages);
       attr(inp, 'inputmode', 'numeric');
       lab.appendChild(inp);
-      const b = el('button', 'pg-btn', 'Buka');
+      const b = el('button', 'pg-btn', 'Open');
       attr(b, 'type', 'submit');
       form.append(lab, b);
       form.addEventListener('submit', (e) => {
@@ -2473,14 +2475,14 @@
     current = { view: 'missing', ch: id, page: 0, list: null };
     setActive(null);
     const view = el('div', 'view');
-    const p = panel('alert', 'Tidak ditemukan', 'Channel atau percakapan ini tidak ada di arsip.');
+    const p = panel('alert', 'Not found', 'This channel or conversation is missing from the archive.');
     const actions = el('div', 'panel-actions');
     const home = linkHash('#/', 'btn');
-    home.append(icon('home'), txt('Ke ringkasan arsip'));
+    home.append(icon('home'), txt('Back to archive summary'));
     actions.appendChild(home);
     p.appendChild(actions);
     view.appendChild(p);
-    setView(view, 'Tidak ditemukan');
+    setView(view, 'Not found');
   }
   function showStatus(info) {
     current = { view: 'status', ch: info.id, page: 0, list: null };
@@ -2498,13 +2500,13 @@
     if (info.pages > 0) {
       const p = el('p', 'sr-note');
       const a = linkHash(hashCh(info.id, info.pages), '');
-      a.textContent = 'Lihat ' + num(info.count) + ' pesan di channel ini';
+      a.textContent = 'View ' + num(info.count) + ' messages in this channel';
       p.appendChild(a);
       view.appendChild(p);
     }
     if (!info.threads.length) {
       const st = info.status !== 'ok' ? STATUS[info.status] : STATUS.empty;
-      view.appendChild(panel(st.icon, info.status !== 'ok' ? st.title : 'Belum ada post', info.status !== 'ok' ? st.text : 'Forum ini tidak punya post di arsip.'));
+      view.appendChild(panel(st.icon, info.status !== 'ok' ? st.title : 'No posts', info.status !== 'ok' ? st.text : 'This forum has no archived posts.'));
     } else {
       const ul = el('ul', 'forum-posts');
       const postCard = (t) => {
@@ -2512,7 +2514,7 @@
         const a = linkHash(defaultHash(t), 'forum-post');
         const title = el('div', 'forum-post-title');
         title.appendChild(nameSpan(t.name, ''));
-        if (t.archived) title.appendChild(badge('arsip', 'badge-arch', 'Post diarsipkan'));
+        if (t.archived) title.appendChild(badge('archived', 'badge-arch', 'Archived post'));
         if (t.status !== 'ok') title.appendChild(el('span', 'sb-status', STATUS[t.status].short));
         a.appendChild(title);
         if (t.tags.length) {
@@ -2520,7 +2522,7 @@
           for (const tag of t.tags) tags.appendChild(el('span', 'tag', tag));
           a.appendChild(tags);
         }
-        const meta = el('div', 'forum-post-meta', num(t.count) + ' pesan' + (t.last ? ' · terakhir ' + fmt(t.last, 'date') : ''));
+        const meta = el('div', 'forum-post-meta', num(t.count) + ' messages' + (t.last ? ' · last active ' + fmt(t.last, 'date') : ''));
         a.appendChild(meta);
         li.appendChild(a);
         return li;
@@ -2532,7 +2534,7 @@
       const showMore = () => {
         const end = Math.min(info.threads.length, shown + THREAD_BATCH);
         while (shown < end) ul.appendChild(postCard(info.threads[shown++]));
-        more.textContent = 'Tampilkan ' + num(info.threads.length - shown) + ' post lagi';
+        more.textContent = 'Show ' + num(info.threads.length - shown) + ' more posts';
         more.hidden = shown >= info.threads.length;
       };
       more.addEventListener('click', showMore);
@@ -2545,16 +2547,16 @@
     const kind = err && err.kind ? err.kind : 'corrupt';
     const path = 'data/c/' + info.id + '/' + page + '.js';
     const texts = {
-      missing: 'File ' + path + ' tidak ditemukan. Arsip ini mungkin belum diekstrak semua dari ZIP, atau ada file yang hilang.',
-      corrupt: 'File ' + path + ' rusak atau bukan bagian dari arsip ini.',
-      timeout: 'Waktu habis saat memuat ' + path + '.',
-      blocked: 'Browser memblokir pemuatan ' + path + '.',
-      invalid: 'Alamat halaman tidak valid.',
+      missing: 'File ' + path + ' could not be found. Check that you extracted all files from the ZIP.',
+      corrupt: 'File ' + path + ' is damaged or belongs to a different archive.',
+      timeout: 'Timed out while loading ' + path + '.',
+      blocked: 'The browser blocked ' + path + '.',
+      invalid: 'Invalid page address.',
     };
-    const p = panel('alert', 'Bagian arsip ini tidak bisa dimuat', texts[kind] || texts.corrupt);
+    const p = panel('alert', 'Could not load this part of the archive', texts[kind] || texts.corrupt);
     p.classList.add('chunk-error');
     const actions = el('div', 'panel-actions');
-    const retry = el('button', 'btn', 'Coba lagi');
+    const retry = el('button', 'btn', 'Try again');
     attr(retry, 'type', 'button');
     retry.addEventListener('click', () => route());
     actions.appendChild(retry);
@@ -2649,8 +2651,8 @@
     const list = el('div', 'msgs');
     attr(list, 'data-ch', id);
     attr(list, 'aria-busy', 'true');
-    attr(list, 'aria-label', 'Pesan');
-    list.appendChild(el('p', 'loading', 'Memuat pesan…'));
+    attr(list, 'aria-label', 'Messages');
+    list.appendChild(el('p', 'loading', 'Loading messages…'));
     view.appendChild(list);
     view.appendChild(pager(info, p, 'bottom'));
     current = { view: 'channel', ch: id, page: 0, list };
@@ -2687,7 +2689,7 @@
     return undefined;
   }
   async function locateMessage(info, msgId, notOnPage, token, mark) {
-    toast('Mencari pesan…', true);
+    toast('Looking for the message…', true);
     const p = await findPage(info, msgId, () => token !== navToken);
     if (token !== navToken) return;
     if (p && p !== notOnPage) {
@@ -2695,7 +2697,7 @@
       replaceHash(hashCh(info.id, p, msgId));
       route();
     } else {
-      toast('Pesan itu tidak ada di arsip.');
+      toast('That message is missing from the archive.');
     }
   }
   async function jumpTo(ch, msgId) {
@@ -2709,15 +2711,15 @@
       }
     }
     if (!info.pages) {
-      toast('Pesan itu tidak ada di arsip.');
+      toast('That message is missing from the archive.');
       return;
     }
     const token = navToken;
-    toast('Mencari pesan…', true);
+    toast('Looking for the message…', true);
     const p = await findPage(info, msgId, () => token !== navToken);
     if (token !== navToken) return;
     if (p) go(hashCh(ch, p, msgId));
-    else toast('Pesan itu tidak ada di arsip.');
+    else toast('That message is missing from the archive.');
   }
 
   // ---------------------------------------------------------------------------------------------- search
@@ -2761,7 +2763,7 @@
     const flat = text.replace(/\s+/g, ' ').trim();
     const frag = D.createDocumentFragment();
     if (!flat) {
-      frag.appendChild(el('span', 'muted', '(tanpa teks)'));
+      frag.appendChild(el('span', 'muted', '(no text)'));
       return frag;
     }
     // Find the match with the native lower-casing (fast). The per-character map is only needed when lower-casing
@@ -2891,16 +2893,16 @@
     const view = el('div', 'view view-search');
     const head = el('header', 'ch-head');
     const h = el('h1', 'ch-title');
-    h.append(icon('search'), txt('Pencarian'));
+    h.append(icon('search'), txt('Search'));
     head.appendChild(h);
-    const f = searchField('q2', 'Cari di seluruh arsip…', q);
+    const f = searchField('q2', 'Search the archive…', q);
     f.form.classList.add('sr-form');
     head.appendChild(f.form);
     const status = el('div', 'sr-status');
     attr(status, 'aria-live', 'polite');
     const statusText = el('span', 'sr-status-text');
     const prog = el('progress', 'sr-progress');
-    const cancel = el('button', 'btn sr-cancel', 'Batal');
+    const cancel = el('button', 'btn sr-cancel', 'Cancel');
     attr(cancel, 'type', 'button');
     cancel.addEventListener('click', () => {
       if (S.running) {
@@ -2915,9 +2917,9 @@
     const results = el('div', 'sr-results');
     view.appendChild(results);
     S.view = { results, statusText, prog, cancel, groups: new Map() };
-    setView(view, 'Pencarian');
+    setView(view, 'Search');
     if (!q) {
-      statusText.textContent = 'Ketik kata yang dicari, lalu tekan Enter.';
+      statusText.textContent = 'Enter a search term and press Enter.';
       prog.hidden = true;
       cancel.hidden = true;
       return;
@@ -2960,7 +2962,7 @@
     const meta = el('span', 'sr-meta');
     highlightInto(meta, r.author, S.lq, '');
     if (r.ts) meta.appendChild(txt(' · ' + fmt(r.ts, 'short')));
-    meta.appendChild(txt(' · halaman ' + num(r.page)));
+    meta.appendChild(txt(' · page ' + num(r.page)));
     const snip = el('span', 'sr-snippet');
     snip.appendChild(snippet(r.text, S.lq));
     attr(snip, 'dir', 'auto');
@@ -2971,13 +2973,13 @@
   function updateSearchStatus() {
     const v = S.view;
     if (!v || !v.results.isConnected) return;
-    const found = num(S.results.length) + ' hasil';
+    const found = num(S.results.length) + ' results';
     let text;
-    if (S.running) text = 'Memindai ' + num(S.scanned) + ' / ' + num(S.total) + ' bagian… · ' + found;
-    else if (S.cancelled) text = 'Dibatalkan: ' + num(S.scanned) + ' / ' + num(S.total) + ' bagian dipindai · ' + found;
-    else text = 'Selesai: ' + num(S.scanned) + ' / ' + num(S.total) + ' bagian dipindai · ' + found;
-    if (S.truncated) text += ' (dibatasi ' + num(MAX_RESULTS) + ' hasil pertama; persempit kata kuncinya)';
-    if (S.failed) text += ' · ' + num(S.failed) + ' bagian gagal dimuat';
+    if (S.running) text = 'Scanning ' + num(S.scanned) + ' / ' + num(S.total) + ' chunks… · ' + found;
+    else if (S.cancelled) text = 'Cancelled: ' + num(S.scanned) + ' / ' + num(S.total) + ' chunks scanned · ' + found;
+    else text = 'Done: ' + num(S.scanned) + ' / ' + num(S.total) + ' chunks scanned · ' + found;
+    if (S.truncated) text += ' (showing the first ' + num(MAX_RESULTS) + ' results. Narrow your search for more specific matches.)';
+    if (S.failed) text += ' · ' + num(S.failed) + (S.failed === 1 ? ' chunk' : ' chunks') + ' failed to load';
     v.statusText.textContent = text;
     attr(v.prog, 'max', Math.max(1, S.total));
     attr(v.prog, 'value', S.scanned);
@@ -2985,7 +2987,7 @@
     v.cancel.hidden = !S.running;
     attr(v.results, 'data-state', S.running ? 'running' : S.cancelled ? 'cancelled' : 'done');
     if (!S.running && !S.results.length && !v.results.querySelector('.sr-empty')) {
-      v.results.appendChild(el('p', 'sr-note sr-empty', 'Tidak ada pesan yang cocok.'));
+      v.results.appendChild(el('p', 'sr-note sr-empty', 'No matching messages.'));
     }
   }
 
@@ -3116,7 +3118,7 @@
     applyTheme(storedTheme());
     if (!MAN) {
       fatal(
-        'Data arsip tidak ditemukan (data/manifest.js). Pastikan seluruh isi ZIP sudah diekstrak, lalu buka index.html dari folder hasil ekstrak.',
+        'Archive data is missing (data/manifest.js). Extract the entire ZIP, then open index.html from the extracted folder.',
       );
       return;
     }
@@ -3130,7 +3132,7 @@
       if (fb) fb.remove();
       route();
     } catch (e) {
-      fatal('Viewer gagal memuat arsip ini: ' + (e && e.message ? e.message : String(e)));
+      fatal('Could not load this archive: ' + (e && e.message ? e.message : String(e)));
       throw e;
     }
   }

@@ -13,7 +13,7 @@ const mlog = log.child("[monitor]");
 const RESOLVE_FAIL_MS = 6 * 3600_000; // a channel that answered 403 / 404 is not looked up again for 6 h
 const RESOLVE_MAX_QUEUE = 500;
 // Lookups of threads in servers without a watched channel are only for names in the feed: at most this many an hour
-// (the ones in watched servers decide leads / AI filters / "dipantau saja" and go first, inside the read caps).
+// (the ones in watched servers decide leads / AI filters / "watched only" and go first, inside the read caps).
 const RESOLVE_UNWATCHED_PER_HOUR = 120;
 const NO_ACCESS_CODES = new Set([50001, 50013, 10003]);
 
@@ -52,7 +52,7 @@ export class Monitor {
     this.bigServers?.stop();
   }
 
-  /** 0.2.0's backfill numbers, now from the catch-up (the Akun page shows them). */
+  /** 0.2.0's backfill numbers, now from the catch-up (the Account page shows them). */
   get backfillStats() {
     const s = this.catchup?.stats || {};
     return { runs: s.gapsDone || 0, read: s.reads || 0, stored: s.stored || 0, lastAt: s.lastAt || null, lastError: s.lastError || null };

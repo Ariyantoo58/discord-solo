@@ -88,7 +88,7 @@ describe("THE lead filter: vendored contract v2", () => {
     const text = fs.readFileSync(new URL("../../seed/lead_filter_seed.json", import.meta.url), "utf8");
     const seed = validateSeed(text);
     expect(seed.ok).toBe(true);
-    expect(seed.version).toMatch(/^[0-9a-f]{16}$/); // 2026-11-20: jala's live f1869ae8dfabd20f (merged-2.4.2-keep-ember)
+    expect(seed.version).toMatch(/^[0-9a-f]{16}$/);
     expect(seed.value.model).toBe("default");
     expect(seed.value.effort).toBe("medium");
     expect(computeLeadFilterVersion(seed.value)).toBe(seed.version);
@@ -192,7 +192,7 @@ describe("archive format", () => {
     expect(fw.ref).toBeUndefined();
   });
   it("system lines and never a media path outside the media regex", () => {
-    expect(systemLine({ type: 7 }, "Budi")).toBe("Budi bergabung ke server.");
+    expect(systemLine({ type: 7 }, "Budi")).toBe("Budi joined the server.");
     const evil = new Map([["https://cdn.discordapp.com/attachments/1/2/a.png", { path: "../../etc/passwd", status: "done" }]]);
     const out = compactMessage({ id: "1", type: 0, author: { id: "1" }, attachments: [{ url: "https://cdn.discordapp.com/attachments/1/2/a.png", filename: "a.png" }] }, { media: evil });
     expect(out.at[0].p).toBeUndefined();

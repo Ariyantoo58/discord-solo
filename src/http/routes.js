@@ -183,7 +183,7 @@ export function buildApi({ session, monitor, ingest, exporter, catcher, hub, cla
       res.json(await session.stopRealtime({ reason: "owner", closeBrowser: true }));
     })
   );
-  // B3: "Coba sekarang" while the monitor waits for the network or for its next restart.
+  // B3: "Retry now" while the monitor waits for the network or for its next restart.
   api.post(
     "/discord/realtime/retry",
     asyncRoute(async (_req, res) => {
@@ -245,7 +245,7 @@ export function buildApi({ session, monitor, ingest, exporter, catcher, hub, cla
   );
 
   /**
-   * The Live feed (0.3.0: every stored message). Filters: kind = dm (DMs + group DMs) | watched ("dipantau saja":
+   * The Live feed (0.3.0: every stored message). Filters: kind = dm (DMs + group DMs) | watched ("watched only":
    * watched channels, their threads, watched DMs); guildId = one server; channelId = one channel (+ its threads).
    */
   api.get(

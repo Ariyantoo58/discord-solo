@@ -1,5 +1,5 @@
 // Adapted from discord-servers @ 6fb48947: src/services/discord/login-screencast-broker.js (single-user:
-// no slave index, no isSync locks, no restricted Sales-Maintainer gate). The live "Login ulang": the login tab is
+// no slave index, no isSync locks, no restricted Sales-Maintainer gate). The live "Sign in again": the login tab is
 // streamed to the owner's browser, his pointer / keys are dispatched into it.
 //
 // Success (B1, 2026-11-24; the main app's fix of the same day: questlogin-20261124 e60f9992 waitForDiscordLoginSuccess)

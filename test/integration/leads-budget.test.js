@@ -33,7 +33,7 @@ function post(content, { channelId = "601", ms = Date.now(), decision } = {}) {
   const id = idAt(ms);
   return {
     message: { id, channel_id: channelId, guild_id: "600", type: 0, content, timestamp: new Date(ms).toISOString(), author: { id: "901", username: "poster" } },
-    info: { kind: "guild", name: "jobs", guild_name: "Studio Kecil", guild_id: "600" },
+    info: { kind: "guild", name: "jobs", guild_name: "Small Studio", guild_id: "600" },
     decision: decision ?? { watched: true, leads: true },
     source: "realtime",
     thread: null,
@@ -58,7 +58,7 @@ beforeAll(async () => {
   accountId = await seedClaudeFixture();
   invalidateLeadFilterCache();
   await ensureLeadFilterSeeded();
-  await q("INSERT INTO guild (id, name) VALUES (600, 'Studio Kecil') ON CONFLICT DO NOTHING");
+  await q("INSERT INTO guild (id, name) VALUES (600, 'Small Studio') ON CONFLICT DO NOTHING");
   await q(
     `INSERT INTO channel (id, guild_id, kind, type, name) VALUES (601, 600, 'guild', 0, 'jobs'), (602, 600, 'guild', 0, 'chat'),
        (603, 600, 'guild', 0, 'hiring') ON CONFLICT DO NOTHING`
@@ -99,7 +99,7 @@ describe("B4: leads are an explicit opt-in per channel", () => {
   });
 
   it("backfilled posts before activation are excluded from Leads and Filter AI, even within one second", async () => {
-    const filter = await createFilter({ name: "Sebelum watch", instruction: "harga developer" });
+    const filter = await createFilter({ name: "Before watch", instruction: "budget for a developer" });
     await setWatch([{ channelId: "603", leads: true, filters: [filter.id] }]);
     await loadWatch();
     const info = await watchInfo("603");
@@ -108,9 +108,9 @@ describe("B4: leads are an explicit opt-in per channel", () => {
     const before = chatCalls();
     const activatedAt = Date.parse(info.leadsSince);
     const backfill = (content, ms) => ({ ...post(content, { channelId: "603", ms, decision: info }), source: "backfill" });
-    await catcher.onMessage(backfill("Hiring: Godot developer, harga $300 (posted last week)", activatedAt - 7 * 86_400_000));
-    await catcher.onMessage(backfill("Hiring: Godot developer, harga $300 (posted just before watch)", activatedAt - 500));
-    await catcher.onMessage(backfill("Hiring: Godot developer, harga $300 (posted after watch)", activatedAt + 500));
+    await catcher.onMessage(backfill("Hiring: Godot developer, budget $300 (posted last week)", activatedAt - 7 * 86_400_000));
+    await catcher.onMessage(backfill("Hiring: Godot developer, budget $300 (posted just before watch)", activatedAt - 500));
+    await catcher.onMessage(backfill("Hiring: Godot developer, budget $300 (posted after watch)", activatedAt + 500));
     await drain(catcher, 5);
     const { rows } = await q("SELECT body FROM lead");
     expect(rows.map((r) => r.body)).toEqual([expect.stringContaining("posted after watch")]);
@@ -243,7 +243,7 @@ describe("B4: gateway errors pause every call (no retry storm) and never burn a 
   });
 });
 
-describe("review #9: a long gateway outage never turns a waiting lead into 'Gagal'", () => {
+describe("review #9: a long gateway outage never turns a waiting lead into 'Failed'", () => {
   it("REGRESSION: one lead, 503 for many probes in a row -> still queued, judged when the gateway is back", async () => {
     const catcher = new Catcher({ hub: null, ingest, caps: { perHour: 1000, perDay: 10_000 }, backoff: { baseMs: 20, maxMs: 40 } });
     ai.setMode("fail503");

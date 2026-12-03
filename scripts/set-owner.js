@@ -28,15 +28,15 @@ try {
   let password = process.env.SOLO_OWNER_PASSWORD;
   if (!username || !password) {
     if (!process.stdin.isTTY) throw new Error("no TTY: set SOLO_OWNER_USERNAME and SOLO_OWNER_PASSWORD for this command");
-    username = (await ask("Email / username pemilik (3-64: huruf, angka, . _ - @ +): ")).trim();
-    password = await ask("Password (min 12 karakter): ", { hidden: true });
-    const again = await ask("Ulangi password: ", { hidden: true });
-    if (password !== again) throw new Error("password tidak sama");
+    username = (await ask("Owner email or username (3–64 characters, using letters, digits, or . _ - @ +): ")).trim();
+    password = await ask("Password (at least 12 characters): ", { hidden: true });
+    const again = await ask("Confirm password: ", { hidden: true });
+    if (password !== again) throw new Error("passwords do not match");
   }
   const result = await setOwner(username, password);
-  console.log(`OK: pemilik "${result.username}" disimpan; semua sesi lama ditutup.`);
+  console.log(`Saved owner "${result.username}" and ended all previous sessions.`);
 } catch (error) {
-  console.error(`GAGAL: ${error.code || error.message}${error.problems ? ` (${error.problems.join(", ")})` : ""}`);
+  console.error(`FAILED: ${error.code || error.message}${error.problems ? ` (${error.problems.join(", ")})` : ""}`);
   process.exitCode = 1;
 } finally {
   await closeDb().catch(() => {});

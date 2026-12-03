@@ -10,6 +10,8 @@ import { leadFilterSchemaProblems } from "./lead-filter-schema.js";
 
 export const LEAD_FILTER_KEY = "lead_filter";
 export const LEAD_FILTER_CACHE_TTL_MS = 15_000;
+const LEGACY_BUNDLED_VERSION = "f1869ae8dfabd20f";
+const ENGLISH_BUNDLED_VERSION = "38082fb7b77ae9b9";
 
 export const isDefaultModel = (model) =>
   typeof model !== "string" || !model.trim() || model.trim().toLowerCase() === "default";
@@ -106,7 +108,7 @@ export async function getLeadFilter({ now = Date.now() } = {}) {
   return result;
 }
 
-/** Seed the filter from the bundled file when no row exists (an uploaded filter is never overwritten at boot). */
+/** Seed an empty installation or upgrade the previous bundled default to its English translation. */
 export async function ensureLeadFilterSeeded(file = config.ai.leadFilterSeedFile) {
   let text;
   try {
@@ -120,10 +122,13 @@ export async function ensureLeadFilterSeeded(file = config.ai.leadFilterSeedFile
     log.error("[lead-filter] seed refused", seed);
     return { status: "refused", ...seed };
   }
-  const { rowCount } = await q("INSERT INTO setting (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING", [
-    LEAD_FILTER_KEY,
-    JSON.stringify(seed.value),
-  ]);
+  const { rowCount } = await q(
+    `INSERT INTO setting (key, value) VALUES ($1, $2)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+     WHERE $3::boolean AND setting.value->>'version' = $4`,
+    [LEAD_FILTER_KEY, JSON.stringify(seed.value), seed.version === ENGLISH_BUNDLED_VERSION, LEGACY_BUNDLED_VERSION]
+  );
+  if (rowCount) invalidateLeadFilterCache();
   return { status: rowCount ? "seeded" : "present", version: seed.version };
 }
 

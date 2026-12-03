@@ -568,6 +568,7 @@ async function scrollHistory(page, channelId, { oldestId, wheel = false } = {}) 
       const markers = node.querySelectorAll('[data-history-start], [class*="beginning" i]');
       if (Array.from(markers).some(inHistoryUi)) return "start";
       // The DM introduction can be plain text in a div or span, outside the rendered message rows.
+      // Discord localizes this empty-history banner according to the connected account's language.
       const introduction = /^(?:welcome to #|this is the (?:very )?(?:start|beginning) of|selamat datang di #|ini (?:adalah )?(?:awal|permulaan))/i;
       const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, (child) => (
         introduction.test(child.textContent.trim()) && inHistoryUi(child.parentElement) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP

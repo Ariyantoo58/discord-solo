@@ -1,6 +1,6 @@
 // R1 (0.3.0): big servers stream their messages only to a session that opened them (a lazy guild: more than
 // LARGE_GUILD_MEMBER_THRESHOLD members, or any server Discord announces with a passive update = "this session is not
-// subscribed"). With "Pantau server besar juga" on (the default) Solo opens EVERY such server the account is in; off =
+// subscribed"). With "Monitor large servers too" on (the default) Solo opens EVERY such server the account is in; off =
 // only the ones with a watched channel (0.2.0). Like upstream (discord-large-server-recovery-service.js) the opening is
 // a person's click in the realtime tab's server bar, after which Discord's own client subscribes (its op 37 frame).
 //

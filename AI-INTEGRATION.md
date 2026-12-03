@@ -1,26 +1,26 @@
-# Alur kode login dan pemakaian `claude-servers`
+# Sign-in and account usage in `claude-servers`
 
-## Penjelasan alur
+## How requests flow
 
-1. **Klien masuk ke gateway.** `x-api-key` memberi akses ke API. Pada Monitask Web, pengguna masuk dengan akun admin atau superadmin, lalu backend Monitask menambahkan `x-api-key` ketika meneruskan request ke gateway.
-2. **Gateway menyiapkan akun provider.** Saat akun dibuat, database memberi `id` dan status `pending`. Gateway juga membuat direktori khusus akun dan mencatatnya sebagai `configDir`. ID dipakai untuk mengelola akun, sedangkan `configDir` menghubungkan proses login dengan proses CLI yang nanti menjalankan chat.
-3. **Gateway membuka satu percobaan login.** `login/start` mengubah status akun ke `logging_in` dan menjalankan CLI dengan `configDir` akun. Gateway mengembalikan `sessionId`, `url`, dan `expiresAt`. `sessionId` menghubungkan request penyelesaian ke proses CLI yang masih menunggu di instance gateway yang sama.
-4. **Pengguna melakukan otorisasi di browser.** Untuk Codex, pengguna memasukkan device code di halaman otorisasi lalu mengirim `sessionId` ke `login/complete`. Untuk Claude, pengguna menerima kode dari browser dan mengirimnya bersama `sessionId`. Gateway meneruskan kode Claude ke stdin CLI.
-5. **CLI menyimpan kredensial dan gateway menyelesaikan sesi.** Login CLI yang berhasil membuat sesi `completed` dan akun berstatus `active`. Gateway juga mencoba satu panggilan uji melalui CLI. Untuk menguji kredensial akun secara langsung, jalankan `/check` pada ID akun itu dan periksa hasil probe.
-6. **Request chat memakai akun yang sudah login.** Saat `POST /api/v1/chat/completions` masuk, gateway memakai `AI_DEFAULT_PROVIDER` untuk memilih pool akun. Dari pool itu, router memilih akun yang berstatus `active` dengan `isActive: true`. Runner membuka proses CLI baru dan memberikan `configDir` akun melalui `CODEX_HOME` untuk Codex atau `CLAUDE_CONFIG_DIR` untuk Claude. CLI membaca kredensial yang disimpan saat login dan menjalankan request.
-7. **Gateway mengembalikan jawaban dan mencatat pemakaian.** Setelah CLI sukses, gateway mengembalikan respons chat dan memperbarui `lastUsedAt` serta statistik akun secara asinkron. Bagian verifikasi memakai satu akun pada instance uji dengan fallback OpenAI dimatikan, lalu memeriksa jawaban chat dan perubahan `lastUsedAt` pada ID akun yang baru login.
+1. **The client authenticates to the gateway.** The `x-api-key` header grants API access. Monitask Web users sign in as admins or superadmins. The Monitask backend adds `x-api-key` when forwarding requests to the gateway.
+2. **The gateway provisions a provider account.** The database assigns an `id` and sets the account to `pending`. The gateway creates an account-specific directory and records it as `configDir`. The ID identifies the account, and `configDir` connects the sign-in process to the CLI that later handles chat.
+3. **The gateway starts a sign-in attempt.** `login/start` sets the account to `logging_in` and launches the CLI using its `configDir`. The response contains `sessionId`, `url`, and `expiresAt`. `sessionId` links completion to the process waiting on the same gateway instance.
+4. **The user authorizes access in the browser.** For Codex, the user enters the device code on the authorization page, then sends `sessionId` to `login/complete`. For Claude, the user submits the code from the browser together with `sessionId`. The gateway writes the Claude code to the CLI's stdin.
+5. **The CLI stores credentials and the gateway completes the session.** Successful sign-in makes the session `completed` and the account `active`. The gateway also tries one CLI probe. To test the credentials directly, call `/check` for that account ID and inspect the probe result.
+6. **Chat uses an authenticated account.** On `POST /api/v1/chat/completions`, the gateway selects the account pool using `AI_DEFAULT_PROVIDER`. The router chooses an account with status `active` and `isActive: true`. The runner launches a new CLI process and supplies `configDir` through `CODEX_HOME` for Codex or `CLAUDE_CONFIG_DIR` for Claude. The CLI reads the credentials saved during sign-in and carries out the request.
+7. **The gateway returns the answer and records usage.** After CLI success, the gateway returns the chat response and updates `lastUsedAt` and account statistics asynchronously. The verification uses a single account on a test instance with OpenAI fallback disabled, then checks the answer and the change to `lastUsedAt` on that account ID.
 
 ```text
-Pembuatan akun (pending) → login/start (logging_in) → otorisasi browser
-  → login/complete (sesi completed, akun active)
-  → chat → CLI membaca kredensial dari configDir → lastUsedAt diperbarui
+Account creation (pending) → login/start (logging_in) → browser authorization
+  → login/complete (session completed, account active)
+  → chat → CLI reads credentials from configDir → lastUsedAt updates
 ```
 
-Job file dengan prosesor Claude atau Codex memakai pool akun yang sama. `FILE_PROCESSOR_PROVIDER` menentukan provider job file, sedangkan `AI_DEFAULT_PROVIDER` menentukan provider chat.
+File jobs processed by Claude or Codex use the same account pool. `FILE_PROCESSOR_PROVIDER` selects the file-job provider, and `AI_DEFAULT_PROVIDER` selects the chat provider.
 
-## 1. Autentikasi dan pembuatan akun
+## 1. Authenticate and create an account
 
-Router admin dipasang di bawah `/api/v1`. Middleware `auth()` memeriksa API key gateway sebelum request mencapai route. Akun Claude atau Codex kemudian diotorisasi melalui route login tersendiri.
+The admin router is mounted under `/api/v1`. The `auth()` middleware checks the gateway API key before the request reaches the route. Dedicated sign-in routes authorize Claude and Codex accounts.
 
 ```ts
 export function auth(req: Request, _res: Response, next: NextFunction) {
@@ -52,7 +52,7 @@ router.post(
 );
 ```
 
-`POST /api/v1/admin/:provider/accounts` memanggil `createAccount()`. Record Prisma mulai dengan status `pending` dan `isActive: true`. Service membuat direktori per akun dan menyimpan lokasinya sebagai `configDir`.
+`POST /api/v1/admin/:provider/accounts` calls `createAccount()`. The Prisma record starts with status `pending` and `isActive: true`. The service creates a directory for the account and saves it as `configDir`.
 
 ```ts
 await ensureAccountsDir(provider);
@@ -72,9 +72,9 @@ return prisma.claudeAccount.update({
 });
 ```
 
-## 2. Memulai login CLI
+## 2. Start CLI sign-in
 
-`startLogin(accountId)` membaca akun dan memilih adapter berdasarkan `account.provider`. Adapter menentukan perintah login, environment CLI untuk penyimpanan kredensial, dan runner yang nanti dipakai untuk menjalankan request.
+`startLogin(accountId)` loads the account and selects an adapter using `account.provider`. The adapter specifies the sign-in command, the CLI environment for credential storage, and the runner for subsequent requests.
 
 ```ts
 export const PROVIDERS: Record<ProviderId, ProviderAdapter> = {
@@ -107,7 +107,7 @@ export const PROVIDERS: Record<ProviderId, ProviderAdapter> = {
 };
 ```
 
-`spawnLogin()` meneruskan `configDir` ke `CLAUDE_CONFIG_DIR` atau `CODEX_HOME` sesuai adapter.
+`spawnLogin()` passes `configDir` as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, depending on the adapter.
 
 ```ts
 const isWin = process.platform === "win32";
@@ -125,7 +125,7 @@ const child = spawn(
 );
 ```
 
-Controller mengambil ID akun dari URL. Service memeriksa `configDir`, menghentikan sesi sebelumnya untuk akun yang sama, lalu membuat `ClaudeLoginSession` dengan TTL bawaan 300 detik. Proses CLI baru disimpan di `pendingLogins` agar bisa dilanjutkan oleh request berikutnya.
+The controller reads the account ID from the URL. The service checks `configDir`, stops any prior session for the same account, and creates a `ClaudeLoginSession` with a default TTL of 300 seconds. `pendingLogins` holds the new CLI process for the next request.
 
 ```ts
 const startLogin = asyncHandler(async (req: Request, res: Response) => {
@@ -222,7 +222,7 @@ async function startLogin(accountId: string) {
 }
 ```
 
-`waitForUrl()` membaca output CLI sampai URL ditemukan dan mengambil device code jika sudah tersedia. Bawaan waktu tunggu URL adalah 60 detik.
+`waitForUrl()` reads CLI output until it finds the URL and captures the device code when available. The default URL timeout is 60 seconds.
 
 ```ts
 async function waitForUrl(
@@ -243,16 +243,16 @@ async function waitForUrl(
 }
 ```
 
-| Provider | Tindakan di browser | Body untuk `login/complete` |
+| Provider | Browser action | `login/complete` body |
 | --- | --- | --- |
-| Codex | Buka `url`, masuk ke akun ChatGPT, masukkan `userCode`, dan setujui otorisasi. | `{ "sessionId": "…" }` |
-| Claude | Buka `url`, masuk ke akun Claude, setujui otorisasi, lalu salin kode yang diberikan. | `{ "sessionId": "…", "code": "…" }` |
+| Codex | Open `url`, sign in to ChatGPT, enter `userCode`, and authorize access. | `{ "sessionId": "…" }` |
+| Claude | Open `url`, sign in to Claude, authorize access, and copy the provided code. | `{ "sessionId": "…", "code": "…" }` |
 
-`userCode` berasal dari output CLI. Jika hasil `login/start` sudah berisi URL tetapi `userCode` masih `null`, service belum menangkap kode saat membaca output tersebut.
+`userCode` comes from CLI output. When `login/start` returns a URL and `userCode` is still `null`, the service has yet to capture the code.
 
-## 3. Menyelesaikan login
+## 3. Complete sign-in
 
-Controller memvalidasi `sessionId` sebagai UUID dan menerima `code` sebagai field opsional pada schema. Service mewajibkan kode untuk Claude. PostgreSQL menyimpan record sesi, sedangkan handle subprocess hidup di memori gateway. Karena itu, `login/start` dan `login/complete` perlu mencapai instance yang sama.
+The controller validates `sessionId` as a UUID and accepts `code` as an optional schema field. The service requires a code for Claude. PostgreSQL stores the session record, and the subprocess handle lives in gateway memory. Both `login/start` and `login/complete` must reach the same instance.
 
 ```ts
 export const completeLoginSchema = z.object({
@@ -272,7 +272,7 @@ const completeLogin = asyncHandler(async (req: Request, res: Response) => {
 });
 ```
 
-Service mengecek bahwa sesi ada, proses masih tersedia, dan TTL belum terlewati. Sesudah state menjadi `code_submitted`, Claude menerima kode otorisasi lewat stdin. Untuk Codex, CLI menyelesaikan device login setelah browser memberikan persetujuan. Service menunggu exit hingga 30 detik untuk Claude atau 180 detik untuk Codex.
+The service checks that the session exists, the process is available, and the TTL has not expired. Once the state becomes `code_submitted`, Claude receives the authorization code through stdin. For Codex, the CLI completes device sign-in after browser approval. The service waits up to 30 seconds for Claude or 180 seconds for Codex to exit.
 
 ```ts
 async function completeLogin(sessionId: string, code?: string | null) {
@@ -339,7 +339,7 @@ async function completeLogin(sessionId: string, code?: string | null) {
   }
 ```
 
-CLI menyimpan kredensial di direktori yang diterima saat `spawnLogin()`. Setelah exit, gateway menghapus handle dari memori. Exit yang berhasil dilanjutkan dengan probe melalui `adapter.runOnce()` memakai `configDir` yang sama. Probe yang gagal dicatat sebagai warning. Exit CLI yang berhasil tetap membuat akun berstatus `active` dan sesi menjadi `completed`. Email dari proses atau probe hanya dicatat jika terdeteksi.
+The CLI stores credentials in the directory passed to `spawnLogin()`. On exit, the gateway removes the subprocess handle from memory. A successful exit triggers a probe via `adapter.runOnce()` using the same `configDir`. A failed probe is logged as a warning. A successful CLI exit sets the account to `active` and session to `completed`. The gateway records the email when it can find it in process or probe output.
 
 ```ts
   pendingLogins.delete(sessionId);
@@ -393,15 +393,15 @@ CLI menyimpan kredensial di direktori yang diterima saat `spawnLogin()`. Setelah
 }
 ```
 
-| Kejadian | Hasil |
+| Event | Result |
 | --- | --- |
-| Batas tunggu URL habis | `504 CLI_LOGIN_TIMEOUT`. Sesi `failed`, akun `error`. |
-| ID sesi tidak ditemukan | `404 NOT_FOUND`. |
-| Sesi kedaluwarsa atau proses hilang | `410 SESSION_EXPIRED`. Klien perlu memulai sesi baru. |
-| CLI belum selesai saat batas tunggu `login/complete` habis | `408 CLI_LOGIN_PENDING`. Proses tetap berjalan. Setelah otorisasi, klien dapat memakai `sessionId` yang sama selama masih berlaku. |
-| CLI keluar dengan kode gagal | `502 CLI_LOGIN_FAILED`. Sesi `failed`, akun `error`. |
+| URL wait timed out | `504 CLI_LOGIN_TIMEOUT`. Session is `failed` and account is `error`. |
+| Session ID is unknown | `404 NOT_FOUND`. |
+| Session expired or process is missing | `410 SESSION_EXPIRED`. The client must start a new session. |
+| CLI still running when `login/complete` timed out | `408 CLI_LOGIN_PENDING`. The process keeps running. After authorization, the client can reuse `sessionId` while it remains valid. |
+| CLI exited with a failure code | `502 CLI_LOGIN_FAILED`. Session is `failed` and account is `error`. |
 
-`login/cancel` menggunakan `sessionId` untuk menghentikan proses yang masih ada dan mencatat pembatalan.
+`login/cancel` uses `sessionId` to stop a process that is still running and record the cancellation.
 
 ```ts
 async function cancelLogin(sessionId: string) {
@@ -425,9 +425,9 @@ async function cancelLogin(sessionId: string) {
 }
 ```
 
-### Jalur login Codex dari Monitask Web
+### Codex sign-in from Monitask Web
 
-Saat tombol **Login** ditekan, halaman meminta sesi dan menyimpan respons agar dialog dapat menampilkan URL dan device code. Setelah pengguna melakukan otorisasi, tombol **Saya sudah login** memanggil `completeLogin()`. Handler dialog menunggu request ini untuk menutup dialog dan memuat ulang data.
+When the user selects **Login**, the page requests a session and stores the response so the dialog can show the URL and device code. After browser authorization, the button to confirm sign-in calls `completeLogin()`. The dialog waits for the request before closing and reloading account data.
 
 ```ts
 const handleStartLogin = async (account: CodexAccount) => {
@@ -437,7 +437,7 @@ const handleStartLogin = async (account: CodexAccount) => {
 		setLoginAccount(account);
 		setLoginSession(session);
 	} catch (error) {
-		toast.error(errorMessage(error, "Gagal memulai login Codex"));
+		toast.error(errorMessage(error, "Could not start Codex sign-in"));
 		void loadData();
 	} finally {
 		setStartingLoginId(null);
@@ -465,7 +465,7 @@ async function completeLogin(
 }
 ```
 
-`basePath` di klien adalah `/api/v1/ai/codex` pada backend Monitask. `CodexAccountsController` memeriksa JWT dan role admin atau superadmin. Backend membentuk URL admin Codex dari ID akun, lalu meneruskan request dengan `x-api-key` dari `AI_SERVICE_API_KEY`.
+The client's `basePath` is `/api/v1/ai/codex` on the Monitask backend. `CodexAccountsController` checks the JWT and verifies an admin or superadmin role. The backend builds the Codex admin URL from the account ID and forwards the request with `x-api-key` from `AI_SERVICE_API_KEY`.
 
 ```ts
 private accountPath(id?: string) {
@@ -500,9 +500,9 @@ const response = await fetch(this.endpoint(path, options.query), {
 });
 ```
 
-## 4. Memakai akun untuk chat
+## 4. Use the account for chat
 
-`POST /api/v1/chat/completions` memvalidasi payload. Controller memanggil `callOpenAI()` untuk respons JSON atau `streamOpenAI()` jika `stream` bernilai `true`. Nama `callOpenAI()` dipakai untuk fungsi yang memilih adapter Claude atau Codex berdasarkan `AI_DEFAULT_PROVIDER` dan menjalankan fallback OpenAI SDK jika berlaku.
+`POST /api/v1/chat/completions` validates the payload. The controller calls `callOpenAI()` for JSON or `streamOpenAI()` when `stream` is `true`. `callOpenAI()` selects the Claude or Codex adapter using `AI_DEFAULT_PROVIDER` and uses the OpenAI SDK fallback when applicable.
 
 ```ts
 export async function callOpenAI(
@@ -549,7 +549,7 @@ export async function callOpenAI(
 }
 ```
 
-`routeCliAccount()` mengambil akun dengan query berikut. Akun yang belum pernah dipakai berada di urutan pertama, lalu akun dengan `lastUsedAt` paling lama. `priority` menentukan urutan ketika waktunya sama.
+`routeCliAccount()` selects accounts using this query. Unused accounts come first, followed by those with the oldest `lastUsedAt`. `priority` resolves ties.
 
 ```ts
 async function pickActiveAccountsSorted(provider?: ProviderId) {
@@ -565,7 +565,7 @@ async function pickActiveAccountsSorted(provider?: ProviderId) {
 }
 ```
 
-Saat callback dieksekusi, `routeCliAccount()` memberikan `id` dan `configDir` akun terpilih. Di tingkat subprocess Codex, runner meneruskan nilai tersebut sebagai `CODEX_HOME`. Subprocess Claude memakai direktori akun sebagai `CLAUDE_CONFIG_DIR`. Inilah penghubung antara login awal dan setiap request berikutnya.
+When the callback runs, `routeCliAccount()` passes the selected account's `id` and `configDir`. The Codex runner passes the directory as `CODEX_HOME` to the subprocess. Claude uses it as `CLAUDE_CONFIG_DIR`. Every subsequent request uses the directory populated during sign-in.
 
 ```ts
 const env = { ...process.env, CODEX_HOME: configDir || appConfig.codexAccountsDir, BROWSER: "echo" };
@@ -587,7 +587,7 @@ const child = spawn(
 );
 ```
 
-Kegagalan sementara dapat diulang pada akun yang sama. Kegagalan autentikasi atau kuota menandai akun `expired` atau `rate_limited`, lalu router mencoba akun berikutnya. Jika CLI berhasil, runner mem-parsing output menjadi `chat.completion`. Router mengembalikan hasil dan menjadwalkan pembaruan pemakaian untuk ID akun yang menghasilkan respons.
+Transient failures can retry on the same account. Authentication and quota failures mark the account `expired` or `rate_limited`, respectively, and the router tries the next account. On success, the runner parses CLI output into `chat.completion`. The router returns the result and schedules a usage update for the account that answered.
 
 ```ts
 const result = await run({ id: account.id, configDir: account.configDir });
@@ -621,14 +621,14 @@ await prisma.claudeAccount.update({
 });
 ```
 
-`chatCompletion()` membungkus hasil JSON dengan `sendSuccess()`. Klien membaca teks jawaban di `data.choices[0].message.content` dan statistik respons di `data.usage`.
+`chatCompletion()` wraps the JSON result with `sendSuccess()`. The client reads the answer at `data.choices[0].message.content` and usage at `data.usage`.
 
 ```ts
 const result = await callOpenAI(parsed.data);
 sendSuccess(res, result);
 ```
 
-Untuk streaming, `onDelta()` menandai stream sebagai `committed` setelah konten atau reasoning pertama dikirim. Router memakai `canRetry: () => !committed`. Mode `full` menampung jawaban hingga selesai sehingga retry dan fallback tetap tersedia.
+For streaming, `onDelta()` marks the stream `committed` after sending the first content or reasoning. The router uses `canRetry: () => !committed`. `full` mode buffers the answer until completion so retries and fallback remain available.
 
 ```ts
 let committed = false;
@@ -648,55 +648,55 @@ const onDelta: OnDelta = ({ content, reasoning }) => {
 const streamDelta = fullMode ? undefined : onDelta;
 ```
 
-## 5. Verifikasi dari login hingga request pertama
+## 5. Verify sign-in through the first request
 
-Jalankan contoh PowerShell ini pada instance uji yang sudah terhubung ke PostgreSQL dan memiliki CLI provider. Gunakan satu akun yang eligible dan jalankan pengujian tanpa traffic lain agar perubahan statistik bisa dikaitkan ke request ini. Set `AI_DEFAULT_PROVIDER=codex` dan `CODEX_FALLBACK_TO_OPENAI=false` untuk Codex. Untuk Claude, set `AI_DEFAULT_PROVIDER=claude` dan `CLAUDE_FALLBACK_TO_OPENAI=false`. Sesuaikan port dengan gateway yang dipakai.
+Run these PowerShell examples against a test instance connected to PostgreSQL and equipped with the provider CLI. Use one eligible account and run without other traffic so usage changes can be attributed to this request. For Codex, set `AI_DEFAULT_PROVIDER=codex` and `CODEX_FALLBACK_TO_OPENAI=false`. For Claude, set `AI_DEFAULT_PROVIDER=claude` and `CLAUDE_FALLBACK_TO_OPENAI=false`. Adjust the port to match the gateway.
 
-### Buat akun dan minta URL login
+### Create an account and request the sign-in URL
 
 ```powershell
 $base = 'http://localhost:3000'
-$provider = 'codex' # Gunakan 'claude' untuk menguji Claude.
-$headers = @{ 'x-api-key' = Read-Host 'API_KEY gateway' }
+$provider = 'codex' # Use 'claude' to test Claude.
+$headers = @{ 'x-api-key' = Read-Host 'Gateway API key' }
 $json = 'application/json'
 
 $capabilities = (Invoke-RestMethod -Uri "$base/api/v1/capabilities" -Headers $headers).data
 if ($capabilities.defaultProvider -ne $provider -or $capabilities.fallbackToOpenAI) {
-  throw 'Sesuaikan provider dan matikan fallback OpenAI pada instance uji.'
+  throw 'Select the provider and disable OpenAI fallback on the test instance.'
 }
 
 $accountsUrl = "$base/api/v1/admin/$provider/accounts"
-$account = (Invoke-RestMethod -Method Post -Uri $accountsUrl -Headers $headers -ContentType $json -Body '{"label":"uji login"}').data
+$account = (Invoke-RestMethod -Method Post -Uri $accountsUrl -Headers $headers -ContentType $json -Body '{"label":"sign-in test"}').data
 $accountUrl = "$accountsUrl/$($account.id)"
 $session = (Invoke-RestMethod -Method Post -Uri "$accountUrl/login/start" -Headers $headers).data
 $session | Select-Object url, userCode, needsCode, expiresAt
 ```
 
-Buka `url` di browser dan selesaikan otorisasi sebelum `expiresAt`. Jalankan langkah berikutnya dari terminal yang sama. Untuk Codex, masukkan `userCode` di browser. Untuk Claude, salin kode dari browser saat prompt PowerShell muncul.
+Open `url` in the browser and authorize access before `expiresAt`. Continue in the same terminal. For Codex, enter `userCode` in the browser. For Claude, copy the browser code when PowerShell prompts for it.
 
-### Selesaikan sesi dan uji akun secara langsung
+### Complete the session and probe the account
 
 ```powershell
 $completeBody = @{ sessionId = $session.sessionId }
 if ($session.needsCode) {
-  $completeBody['code'] = Read-Host 'Kode otorisasi Claude'
+  $completeBody['code'] = Read-Host 'Claude authorization code'
 }
 
 $login = (Invoke-RestMethod -Method Post -Uri "$accountUrl/login/complete" -Headers $headers -ContentType $json -Body ($completeBody | ConvertTo-Json)).data
-if ($login.status -ne 'active') { throw 'Login belum aktif.' }
+if ($login.status -ne 'active') { throw 'Sign-in is not active.' }
 
 $check = (Invoke-RestMethod -Method Post -Uri "$accountUrl/check" -Headers $headers).data
 if ($check.status -ne 'active' -or $check.health -eq 'degraded') {
-  throw "Probe CLI gagal. Status akun: $($check.status). $($check.error)"
+  throw "CLI probe failed. Account status: $($check.status). $($check.error)"
 }
 
 $before = (Invoke-RestMethod -Uri $accountUrl -Headers $headers).data
 if ($before.provider -ne $provider -or !$before.isActive -or $before.status -ne 'active') {
-  throw 'Akun belum eligible untuk chat.'
+  throw 'The account is ineligible for chat.'
 }
 ```
 
-`POST …/check` memanggil runner untuk ID akun itu secara langsung. Hasil `health: "degraded"` berarti probe gagal meski respons bisa melaporkan `status: "active"`. Probe login dan `/check` menjalankan CLI lewat adapter, sehingga pencatatan `lastUsedAt` melalui router baru dipicu oleh request penggunaan seperti chat.
+`POST …/check` calls the runner directly for that account ID. `health: "degraded"` means the probe failed even if `status` remains `active`. The sign-in probe and `/check` run the CLI through the adapter. Requests that use the router, such as chat, update `lastUsedAt`.
 
 ```ts
 await adapter.runOnce(
@@ -705,15 +705,15 @@ await adapter.runOnce(
 );
 ```
 
-### Kirim chat dan cek bukti pemakaian akun
+### Send a chat request and verify account usage
 
 ```powershell
 $chatBody = @{
-  messages = @(@{ role = 'user'; content = 'Balas dengan kata OK.' })
+  messages = @(@{ role = 'user'; content = 'Reply with OK.' })
 } | ConvertTo-Json -Depth 5
 $chat = (Invoke-RestMethod -Method Post -Uri "$base/api/v1/chat/completions" -Headers $headers -ContentType $json -Body $chatBody).data
 $reply = $chat.choices[0].message.content
-if ([string]::IsNullOrWhiteSpace($reply)) { throw 'Chat tidak menghasilkan jawaban.' }
+if ([string]::IsNullOrWhiteSpace($reply)) { throw 'Chat returned no answer.' }
 
 for ($attempt = 0; $attempt -lt 10; $attempt++) {
   $after = (Invoke-RestMethod -Uri $accountUrl -Headers $headers).data
@@ -721,7 +721,7 @@ for ($attempt = 0; $attempt -lt 10; $attempt++) {
   Start-Sleep -Milliseconds 500
 }
 if (!$after.lastUsedAt -or $after.lastUsedAt -eq $before.lastUsedAt) {
-  throw 'Respons diterima, tetapi pemakaian akun ini belum tercatat.'
+  throw 'The response arrived before account usage was recorded.'
 }
 
 [pscustomobject]@{
@@ -735,11 +735,11 @@ if (!$after.lastUsedAt -or $after.lastUsedAt -eq $before.lastUsedAt) {
 }
 ```
 
-Respons chat dan perubahan `lastUsedAt` pada ID akun yang sama menunjukkan bahwa gateway berhasil menggunakan akun yang baru login. `bumpUsage()` berjalan secara asinkron, sehingga contoh mengulang pembacaan akun sebentar setelah respons chat. `windowRequests` bertambah dalam jendela aktif atau dimulai lagi dari 1 saat jendela diperbarui.
+A chat response and a new `lastUsedAt` on the same account ID show that the gateway used the newly authenticated account. `bumpUsage()` runs asynchronously, so the example polls the account briefly after the response. `windowRequests` increases in the active window or resets to 1 when a new window starts.
 
-## 6. Memakai akun untuk job file
+## 6. Use the account for file jobs
 
-`POST /api/v1/files/jobs` menerima upload multipart. Service menentukan prosesor berdasarkan tipe file dan `FILE_PROCESSOR_PROVIDER`, lalu mencatat job baru sebagai `queued`. Controller memberi tahu worker dan mengembalikan HTTP `202`.
+`POST /api/v1/files/jobs` accepts a multipart upload. The service chooses a processor based on file type and `FILE_PROCESSOR_PROVIDER`, then records the job as `queued`. The controller signals the worker and returns HTTP `202`.
 
 ```ts
 async function createJob(req: Request, res: Response): Promise<void> {
@@ -756,7 +756,7 @@ async function createJob(req: Request, res: Response): Promise<void> {
 }
 ```
 
-Worker mengambil job dari antrean dan mengubah statusnya ke `processing`. Prosesor Claude dan Codex memakai `routeCliAccount()` yang sama dengan chat. Berikut bagian callback prosesor Codex yang memakai direktori akun terpilih.
+The worker takes the job from the queue and sets it to `processing`. The Claude and Codex processors use the same `routeCliAccount()` as chat. This excerpt shows the Codex processor callback using the selected account directory.
 
 ```ts
 const stdout = await spawnCodexCli(prompt, {
@@ -773,7 +773,7 @@ const stdout = await spawnCodexCli(prompt, {
 });
 ```
 
-Worker kemudian memvalidasi hasil dan menyimpannya sebagai artefak. Jika isi file sama dengan input, status menjadi `unchanged`. Klien membaca status melalui `GET /api/v1/files/jobs/:id` dan mengambil artefak lewat `GET /api/v1/files/jobs/:id/output` saat status `processed` atau `unchanged`.
+The worker validates the result and saves it as an artifact. If the output matches the input, status becomes `unchanged`. The client checks `GET /api/v1/files/jobs/:id` and retrieves the artifact from `GET /api/v1/files/jobs/:id/output` when status is `processed` or `unchanged`.
 
 ```ts
 const result = await processor.process({

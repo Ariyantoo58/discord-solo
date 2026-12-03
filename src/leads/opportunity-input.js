@@ -236,7 +236,7 @@ export function postTimeOf({ timestampMs, timestamp, id } = {}) {
   return null;
 }
 
-/** The moment 2 calendar months before `now` (the SOP's "lebih dari 2 bulan" line). */
+/** The moment 2 calendar months before `now` (the SOP's "older than 2 months" line). */
 export const twoMonthsBefore = (now = new Date()) => {
   const limit = new Date(now.getTime());
   limit.setUTCMonth(limit.getUTCMonth() - 2);

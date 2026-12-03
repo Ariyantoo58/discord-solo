@@ -1,6 +1,6 @@
 // The watch list (channels and DMs the owner follows closely: a text / forum channel covers its threads; "leads" and
 // custom AI filters are ticked per entry) + small caches the ingest needs to resolve a thread to its parent and ids to
-// names. 0.3.0: every message is stored anyway (store-all); "watched" decides the "dipantau saja" view, the AI, and
+// names. 0.3.0: every message is stored anyway (store-all); "watched" decides the "watched only" view, the AI, and
 // the catch-up priority.
 import { q, tx } from "../db/pool.js";
 import { isDbId } from "../store/discord-store.js";

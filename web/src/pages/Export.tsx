@@ -368,7 +368,7 @@ export function ExportPage({ status }: { status: Status | null }) {
 		...(servers === "selected" ? { guildIds: [...guildIds] } : {}),
 	});
 
-	// R2: "Export semua" = everything (all history, all servers incl. threads and forum posts, every DM and group DM of
+	// R2: "Export all" = everything (all history, all servers incl. threads and forum posts, every DM and group DM of
 	// the Direct Messages panel, files and images), behind ONE plain confirm with the honest estimate.
 	const everything = () => ({ preset: "everything", scope: "all", servers: "all", includeDms: true, includeMedia: true, includeRequests });
 	const showHistory = () => {
@@ -575,9 +575,9 @@ export function ExportPage({ status }: { status: Status | null }) {
 						</dl>
 						{error && <p className="notice bad" role="alert">{error}</p>}
 						{blocked ? (
-							<p className="notice bad small" data-testid="export-blocked">{"Discord has paused reads. "}<a href="#/akun">Check your account</a>{" to continue."}</p>
+							<p className="notice bad small" data-testid="export-blocked">{"Discord has paused reads. "}<a href="#/account">Check your account</a>{" to continue."}</p>
 						) : !connected ? (
-							<p className="notice warn small"><a href="#/akun">Connect a Discord account</a>{" to start exporting."}</p>
+							<p className="notice warn small"><a href="#/account">Connect a Discord account</a>{" to start exporting."}</p>
 						) : active ? (
 							<p className="notice small">{"An export is running. "}<button className="text-button" type="button" onClick={showHistory}>View progress</button></p>
 						) : inputIssue ? <p className="notice small">{inputIssue}</p> : null}

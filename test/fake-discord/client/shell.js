@@ -313,7 +313,7 @@
     });
     const head = el("div", { className: "head" });
     head.append(el("span", { className: "author" }, displayName(m.author)));
-    head.append(el("time", { datetime: m.timestamp }, new Date(m.timestamp).toLocaleString()));
+    head.append(el("time", { datetime: m.timestamp }, new Date(m.timestamp).toLocaleString("en-US")));
     if (m.edited_timestamp) head.append(el("span", { className: "edited" }, "(edited)"));
     li.append(head);
     if (m.type !== 0 && m.type !== 19) {
