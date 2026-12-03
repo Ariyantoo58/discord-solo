@@ -42,7 +42,7 @@ async function requireIdleExportQueue(client) {
 export function validateOptions(input = {}, { now = Date.now() } = {}) {
   // R2: message requests and spam requests are not in the Direct Messages panel: only with an explicit opt-in.
   const out = { includeMedia: input.includeMedia !== false, includeDms: input.includeDms !== false, includeRequests: input.includeRequests === true };
-  // "Export semua" (the one-click everything export) is remembered on the job for its description.
+  // "Export all" (the one-click everything export) is remembered on the job for its description.
   if (input.preset === "everything") out.preset = "everything";
   const date = (v, name) => {
     if (v === undefined || v === null || v === "") return null;

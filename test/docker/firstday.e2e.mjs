@@ -3,7 +3,7 @@
 // flow. Test project only (test/docker/compose.test.yml); never a real Discord, never the office AI gateway.
 //   1 open the app, owner login (3 wrong passwords first)      2 connect a FAKE Discord account through the live
 //   login; Discord lands on /quest-home (B1)                    3 monitoring runs
-//   4 Discord unreachable for 75 s -> "Terputus, mencoba lagi..." -> recovers by itself, a DM sent after arrives (B3)
+//   4 Discord unreachable for 75 s -> "Offline, retrying…" -> recovers by itself, a DM sent after arrives (B3)
 //   5 watch #jobs with leads ticked (warning shown), #general without; the AI cap (2/hour here) is hit (B4)
 //   6 the dashboard opens with the latest 50 messages selected, then an export stops on a fake 40002 and resumes (B6)
 //   7 the big-export confirm (full history + all servers) is shown and can be cancelled (B6)
@@ -93,7 +93,7 @@ try {
     await page.fill('input[name="password"]', OWNER.password);
     await page.click('button[type="submit"]');
     await page.waitForSelector('[data-testid="btn-login"]');
-    await shot("02-akun-empty");
+    await shot("02-account-empty");
   }, { critical: true });
 
   await selectClaudeFixture(page, APP);
@@ -114,11 +114,11 @@ try {
   }, { critical: true });
 
   // 3 ---------------------------------------------------------------------------------------------------------------
-  await check.step("3. monitoring runs: account + server count on Akun", async () => {
-    await page.goto(`${APP}/#/akun`);
+  await check.step("3. monitoring runs: account + server count on Account", async () => {
+    await page.goto(`${APP}/#/account`);
     await page.waitForSelector('[data-testid="account-name"]');
     await waitFor(async () => (await page.textContent('[data-testid="guild-count"]')).trim().startsWith(String(summary.totals.guilds)), { label: "guild count", timeoutMs: 30_000 });
-    await shot("05-akun-connected");
+    await shot("05-account-connected");
   });
 
   // 4 ---------------------------------------------------------------------------------------------------------------
@@ -145,7 +145,7 @@ try {
     const back = ((Date.now() - upAt) / 1000).toFixed(0);
     await shot("07-outage-recovered");
     const tag = `after-outage-${Date.now().toString(36)}`;
-    await fakeControl("message", { channelId: summary.ids.dmLong, content: `Halo ${tag}` });
+    await fakeControl("message", { channelId: summary.ids.dmLong, content: `Hello ${tag}` });
     await page.goto(`${APP}/#/live`);
     await waitFor(async () => (await feedHas(tag)) > 0, { timeoutMs: 30_000, label: "DM after the outage in the feed" });
     return `offline shown, recovered ${back} s after the network came back (down ${offlineAfter} s)`;
@@ -223,9 +223,9 @@ try {
     await shot("12-export-stopped-40002");
     const { hits } = await fakeControl("unrestrict");
     if (hits !== 1) throw new Error(`${hits} requests got the flag (expected the reader to stop at the first)`);
-    await page.goto(`${APP}/#/akun`);
+    await page.goto(`${APP}/#/account`);
     await page.waitForSelector('[data-testid="reader-block"]');
-    await shot("13-akun-reads-stopped");
+    await shot("13-account-reads-stopped");
     await page.click('[data-testid="btn-unblock"]');
     await page.waitForSelector('[data-testid="reader-block"]', { state: "detached", timeout: 20_000 });
     await page.goto(`${APP}/#/export`);
@@ -254,7 +254,7 @@ try {
     await page.waitForSelector('[data-testid="export-confirm"]', { state: "detached" });
     await page.click('[data-testid="btn-export"]');
     await page.waitForSelector('[data-testid="export-confirm"]');
-    if (await page.isChecked('[data-testid="export-understood"]')) throw new Error("the risk box stayed ticked after Batal");
+    if (await page.isChecked('[data-testid="export-understood"]')) throw new Error("the risk box stayed ticked after cancelling");
     await page.click('[data-testid="export-confirm-cancel"]');
     const jobs = (await admin.call("/export")).json;
     if (jobs.length !== 1) throw new Error(`${jobs.length} jobs`);
@@ -287,7 +287,7 @@ try {
       },
       { timeoutMs: 150_000, label: "the new container connected" }
     );
-    await page.goto(`${APP}/#/akun`);
+    await page.goto(`${APP}/#/account`);
     await page.waitForSelector('[data-testid="conn-pill"][data-state="connected"]', { timeout: 60_000 });
     const after = await fakeControl("state");
     if (after.logins !== before.logins) throw new Error("a new Discord login was needed");

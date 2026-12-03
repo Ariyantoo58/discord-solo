@@ -6,7 +6,7 @@ import { socket } from "../ws";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 // R3 (0.3.0): the owner's own AI filters ("other AI-specific filtering"): a name + what to catch, in plain words.
-// Assigned to channels / DMs in Live -> "Pilih yang dipantau"; judged by the same AI source as leads, inside the
+// Assigned to channels / DMs in Live -> "Manage watched conversations"; judged by the same AI source as leads, inside the
 // same quota; the results land here with the filter's name and are marked handled / ignored like leads.
 
 type View = "matched" | "unmatched" | "pending" | "failed";
@@ -130,7 +130,7 @@ function HitCard({ hit, onUpdate }: { hit: FilterHit; onUpdate: (h: FilterHit) =
 						{hit.filter_name}
 					</span>
 					{hit.state === "judged" && !hit.matched && <span className="tag">no match</span>}
-					{hit.state !== "judged" && <span className="tag">{hit.state === "failed" ? "gagal" : "antri"}</span>}
+					{hit.state !== "judged" && <span className="tag">{hit.state === "failed" ? "Failed" : "Queued"}</span>}
 					{hit.status !== "new" && <span className="tag ok">{hit.status === "handled" ? "handled" : "ignored"}</span>}
 			</div>
 			{hit.reason && <p className="lead-reason">{hit.reason}</p>}
@@ -304,7 +304,7 @@ export function FiltersPage({ status }: { status: Status | null }) {
 					<SectionHeading icon="chat" title={"Filter results"} />
 					{status?.ai.claude.configured && <p className="source-line small"><span className="dot" />{" AI source · Local Claude Code"}</p>}
 				</div>
-				{status && !status.ai.claude.configured && <p className="notice warn">{"Sign in to Claude Code to use AI. "}<a href="#/akun-claude">Open Claude Accounts</a></p>}
+				{status && !status.ai.claude.configured && <p className="notice warn">{"Sign in to Claude Code to use AI. "}<a href="#/claude-accounts">Open Claude Accounts</a></p>}
 				{quota && <p className="muted small quota">{"AI quota shared with Leads · "}{quota.hour.used}/{quota.hour.cap}{" per hour · "}{quota.day.used}/{quota.day.cap}{" per 24 hours"}</p>}
 				<div className="row gap wrap list-toolbar">
 					<div className="seg" role="group" aria-label={"View"}>

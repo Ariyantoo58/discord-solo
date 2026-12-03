@@ -22,11 +22,11 @@ const js = (assign, value) => `window.SOLO_ARCHIVE = window.SOLO_ARCHIVE || {};\
 
 function safeSlug(text) {
   return (
-    String(text || "akun")
+    String(text || "account")
       .normalize("NFKD")
       .replace(/[^A-Za-z0-9_-]+/g, "-")
       .replace(/^-+|-+$/g, "")
-      .slice(0, 40) || "akun"
+      .slice(0, 40) || "account"
   );
 }
 
@@ -186,7 +186,7 @@ export async function buildArchive(job, { progress, signal, retryMedia = false }
           .map((id) => users[id]?.n)
           .filter(Boolean)
           .join(", ") ||
-        "Pesan langsung";
+        "Direct messages";
       // message / spam requests are only here when the owner opted in (they are not in the Direct Messages panel)
       return { ...entryOf(c), type: c.type, name, icon: null, recipients, ...(c.message_request ? { request: true } : {}), ...(c.spam ? { spam: true } : {}) };
     });
@@ -427,26 +427,25 @@ function tagNames(forumRaw, appliedTags) {
 
 function readme(manifest) {
   return [
-    `${APP_NAME} ${APP_VERSION}: arsip akun Discord / Discord account archive`,
-    `Akun / account: ${manifest.account.username || "-"}`,
-    `Dibuat / generated: ${manifest.generatedAt}`,
+    `${APP_NAME} ${APP_VERSION}: Discord account archive`,
+    `Account: ${manifest.account.username || "-"}`,
+    `Generated: ${manifest.generatedAt}`,
     ...(manifest.partial ? [
-      "Arsip parsial / Partial archive",
-      `Riwayat parsial / Incomplete histories: ${manifest.counts.partialChannels}`,
-      `Daftar thread gagal / Failed thread listings: ${manifest.counts.failedThreadLists}`,
-      `Media dilewati / Skipped media: ${manifest.counts.mediaSkipped}`,
+      "Partial archive",
+      `Incomplete histories: ${manifest.counts.partialChannels}`,
+      `Failed thread listings: ${manifest.counts.failedThreadLists}`,
+      `Skipped media: ${manifest.counts.mediaSkipped}`,
     ] : []),
     "",
-    "Ekstrak ZIP ini, lalu buka index.html di dalam folder hasil ekstraksi (bisa offline).",
     "Extract this ZIP, then open index.html inside the extracted folder in a browser (works offline).",
     "",
-    "Isi / contents:",
-    "  index.html, assets/        penampil arsip (viewer)",
-    "  data/                      data untuk viewer (JS)",
-    "  json/                      data mentah untuk mesin (raw Discord JSON; messages/<channelId>.jsonl)",
-    "  media/                     semua file yang diunduh (lampiran, gambar, avatar)",
+    "Contents:",
+    "  index.html, assets/        offline archive viewer",
+    "  data/                      viewer data (JavaScript)",
+    "  json/                      raw Discord JSON (messages/<channelId>.jsonl)",
+    "  media/                     downloaded files (attachments, images, avatars)",
     "",
-    `Pesan / messages: ${manifest.counts.messages}  Channel: ${manifest.counts.channels}  Thread: ${manifest.counts.threads}  DM: ${manifest.counts.dms}  Media: ${manifest.counts.media}`,
+    `Messages: ${manifest.counts.messages}  Channel: ${manifest.counts.channels}  Thread: ${manifest.counts.threads}  DM: ${manifest.counts.dms}  Media: ${manifest.counts.media}`,
     "",
   ].join("\n");
 }

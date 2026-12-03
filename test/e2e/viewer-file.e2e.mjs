@@ -101,7 +101,7 @@ await step('generate the sample archive (CLI, deterministic)', () => {
   return 'same manifest twice, refuses a non-empty folder';
 });
 const variantChunk = JSON.parse(
-  ((t) => t.slice(t.indexOf('['), t.lastIndexOf(']') + 1))(fs.readFileSync(path.join(dir, 'data', 'c', ID.chVarian, '1.js'), 'utf8')),
+  ((t) => t.slice(t.indexOf('['), t.lastIndexOf(']') + 1))(fs.readFileSync(path.join(dir, 'data', 'c', ID.chVariants, '1.js'), 'utf8')),
 );
 const V = sample.variant;
 const fileUrl = pathToFileURL(path.join(dir, 'index.html')).href;
@@ -148,7 +148,7 @@ async function newPage(options) {
   return { context, page };
 }
 
-// Fixed locale + timezone so day separators and number formats are the same on every machine.
+// Use a non-English browser locale to verify the viewer's English formatting on every machine.
 const LOCALE = { locale: 'id-ID', timezoneId: 'Asia/Jakarta' };
 const { context, page } = await newPage({ viewport: { width: 1366, height: 900 }, colorScheme: 'light', ...LOCALE });
 const ev = (fn, arg) => page.evaluate(fn, arg); // isolated world (DOM only)
@@ -209,7 +209,8 @@ await step('open index.html from file:// (no server)', async () => {
   await page.goto(fileUrl);
   await page.waitForSelector('#sidebar .sb-guild', { timeout: 15000 });
   const title = await page.title();
-  ok(/Arsip Discord/.test(title), `title ${title}`);
+  eq(await ev(() => document.documentElement.lang), 'en', 'English document language');
+  ok(/Discord Archive/.test(title), `title ${title}`);
   ok((await count('#boot-fallback')) === 0, 'boot fallback still shown');
   ok(await text('.home h1'), 'home view');
   return title;
@@ -224,25 +225,25 @@ await step('sidebar: DMs + group DM, newest activity first, with counts', async 
   return names.join(' | ');
 });
 
-await step('sidebar: both guilds, lost one marked "keluar"', async () => {
+await step('sidebar: both guilds, lost one marked "left"', async () => {
   const guilds = await texts('.sb-guild .sb-guild-name');
-  eq(guilds, ['Studio Smelter', `Server Lama ${XSS.svg}`], 'guild names');
-  eq(await texts(`.sb-guild[data-guild="${ID.guildB}"] .badge-lost`), ['keluar'], 'lost badge');
+  eq(guilds, ['Studio Smelter', `Former Server ${XSS.svg}`], 'guild names');
+  eq(await texts(`.sb-guild[data-guild="${ID.guildB}"] .badge-lost`), ['left'], 'lost badge');
   eq(await count(`.sb-guild[data-guild="${ID.guildA}"] .badge-lost`), 0, 'no lost badge on live guild');
   return guilds.length + ' guilds';
 });
 
 await step('sidebar: categories in order, channels with type icons, counts and status labels', async () => {
   const cats = await texts(`.sb-guild[data-guild="${ID.guildA}"] .sb-cat-name`);
-  eq(cats, ['Info', 'Umum', 'Forum & Galeri', `Suara ${XSS.img}`], 'category order');
+  eq(cats, ['Info', 'General', 'Forum & Gallery', `Voice ${XSS.img}`], 'category order');
   const chans = await texts(`.sb-guild[data-guild="${ID.guildA}"] .sb-ch .sb-name`);
-  eq(chans, ['aturan', 'pengumuman', XSS.script, 'general', 'diskusi', 'semua-varian', 'rahasia-admin', 'kosong', 'rusak', 'dilewati', 'lowongan', 'galeri', 'Ruang Suara', 'Panggung'], 'channel order');
+  eq(chans, ['rules', 'announcements', XSS.script, 'general', 'discussion', 'message-variants', 'admin-only', 'empty', 'failed', 'skipped', 'job-openings', 'gallery', 'Voice Room', 'Stage'], 'channel order');
   const kinds = await ev(() => Array.from(document.querySelectorAll('.sb-ch'), (a) => a.getAttribute('data-kind')));
   for (const k of ['0', '5', '2', '13', '15', '16']) ok(kinds.includes(k), `no channel of type ${k}`);
   const status = await ev(() => Object.fromEntries(Array.from(document.querySelectorAll('.sb-ch.is-muted'), (a) => [a.querySelector('.sb-name').textContent, a.querySelector('.sb-status') && a.querySelector('.sb-status').textContent])));
-  eq(status, { 'rahasia-admin': 'tanpa akses', kosong: 'kosong', rusak: 'gagal', dilewati: 'dilewati', Panggung: 'kosong' }, 'status labels');
+  eq(status, { 'admin-only': 'no access', empty: 'empty', failed: 'failed', skipped: 'skipped', Stage: 'empty' }, 'status labels');
   const generalCount = await text(`.sb-ch[data-ch="${ID.chGeneral}"] .count`);
-  ok(/^1[,.\s ]?234$/.test(generalCount), `general count "${generalCount}"`);
+  ok(/^1,234$/.test(generalCount), `general count "${generalCount}"`);
   const icons = await ev(() => Array.from(document.querySelectorAll('.sb-ch'), (a) => a.querySelector('svg.icon path').getAttribute('d')));
   ok(new Set(icons).size >= 6, 'distinct type icons');
   return `${cats.length} categories, ${chans.length} channels`;
@@ -253,12 +254,12 @@ await step('sidebar: forum posts (12, archived marked) and channel threads neste
   await page.click(`.sb-ch[data-ch="${ID.chForum}"] + .sb-thr-toggle`);
   eq(await count(`#t-${ID.chForum} .sb-thread`), 12, 'forum posts');
   eq(await count(`#t-${ID.chForum} .sb-thread .badge-arch`), 4, 'archived posts');
-  ok((await texts(`#t-${ID.chForum} .sb-thread .sb-name`)).includes(`${XSS.svg} lowongan`), 'xss post name as text');
-  await page.click(`.sb-ch[data-ch="${ID.chDiskusi}"] + .sb-thr-toggle`);
-  eq(await texts(`#t-${ID.chDiskusi} .sb-thread .sb-name`), ['Thread panjang', 'Thread lama', XSS.img], 'diskusi threads');
-  eq(await texts(`#t-${ID.chDiskusi} .badge-arch`), ['arsip', 'privat'], 'archived + private badges');
-  await page.click(`.sb-ch[data-ch="${ID.chDiskusi}"] + .sb-thr-toggle`);
-  eq(await count(`#t-${ID.chDiskusi}[hidden]`), 1, 'thread list collapses again');
+  ok((await texts(`#t-${ID.chForum} .sb-thread .sb-name`)).includes(`${XSS.svg} job-openings`), 'xss post name as text');
+  await page.click(`.sb-ch[data-ch="${ID.chDiscussion}"] + .sb-thr-toggle`);
+  eq(await texts(`#t-${ID.chDiscussion} .sb-thread .sb-name`), ['Long thread', 'Old thread', XSS.img], 'discussion threads');
+  eq(await texts(`#t-${ID.chDiscussion} .badge-arch`), ['archived', 'private'], 'archived + private badges');
+  await page.click(`.sb-ch[data-ch="${ID.chDiscussion}"] + .sb-thr-toggle`);
+  eq(await count(`#t-${ID.chDiscussion}[hidden]`), 1, 'thread list collapses again');
   await page.click(`.sb-guild[data-guild="${ID.guildB}"] .sb-guild-head`);
   eq(await count(`#g-${ID.guildB}[hidden]`), 1, 'guild collapses');
   await page.click(`.sb-guild[data-guild="${ID.guildB}"] .sb-guild-head`);
@@ -275,7 +276,7 @@ await step('forum channel opens as a post list', async () => {
 });
 
 await step('no_access / error / skipped / empty channels explain themselves', async () => {
-  const want = { [ID.chNoAccess]: 'Tidak ada akses', [ID.chError]: 'Gagal diambil', [ID.chSkipped]: 'Dilewati', [ID.chEmpty]: 'Kosong' };
+  const want = { [ID.chNoAccess]: 'No access', [ID.chError]: 'Could not retrieve messages', [ID.chSkipped]: 'Skipped', [ID.chEmpty]: 'Empty' };
   for (const [id, title] of Object.entries(want)) {
     await go(`#/c/${id}`);
     await page.waitForFunction(([t]) => {
@@ -287,13 +288,13 @@ await step('no_access / error / skipped / empty channels explain themselves', as
 });
 
 await step('sidebar quick filter (channel names)', async () => {
-  await page.fill('#flt', 'lowong');
+  await page.fill('#flt', 'job');
   await page.waitForFunction(() => !document.querySelector('.sb-filter').hidden && document.querySelector('.sb-tree').hidden);
   const n = await count('.sb-filter .sb-item');
   ok(n === 12 + 1, `filter hits ${n}`);
   await page.fill('#flt', '');
   await page.waitForFunction(() => document.querySelector('.sb-filter').hidden && !document.querySelector('.sb-tree').hidden);
-  return `${n} hits for "lowong"`;
+  return `${n} hits for "job"`;
 });
 
 // ------------------------------------------------------------------------------------------------ paging
@@ -301,10 +302,10 @@ await step('big channel opens on its newest page (3 of 3), one chunk loaded, scr
   const before = chunkRequests().length;
   await page.click(`.sb-ch[data-ch="${ID.chGeneral}"]`);
   await waitReady(ID.chGeneral, 3);
-  eq(await text('.ch-head .pg-label'), 'Halaman 3 dari 3', 'pager label');
+  eq(await text('.ch-head .pg-label'), 'Page 3 of 3', 'pager label');
   eq(await ev(() => location.hash), `#/c/${ID.chGeneral}/3`, 'hash');
   eq(await count('.msgs .msg'), 234, 'messages on page 3');
-  ok((await text('.msgs .msg:last-child .md')).startsWith('Pesan nomor 1234'), 'newest message last');
+  ok((await text('.msgs .msg:last-child .md')).startsWith('Message number 1234'), 'newest message last');
   const loaded = chunkRequests().slice(before);
   eq(loaded, [`data/c/${ID.chGeneral}/3.js`], 'only the needed chunk is loaded');
   await page.waitForFunction(() => {
@@ -318,14 +319,14 @@ let renderMs = 0;
 await step('paging: older (page 2, 500 msgs, fast render), first page, hash updates', async () => {
   await page.click('.ch-head .pg-prev');
   await waitReady(ID.chGeneral, 2);
-  eq(await text('.ch-head .pg-label'), 'Halaman 2 dari 3', 'label page 2');
+  eq(await text('.ch-head .pg-label'), 'Page 2 of 3', 'label page 2');
   eq(await count('.msgs .msg'), 500, 'page 2 holds 500 messages (DOM = one page)');
   renderMs = Number(await ev(() => document.querySelector('.msgs').getAttribute('data-render-ms')));
   ok(renderMs > 0 && renderMs < 1000, `render took ${renderMs} ms`);
   await page.click('.ch-head .pg-first');
   await waitReady(ID.chGeneral, 1);
-  eq(await text('.ch-head .pg-label'), 'Halaman 1 dari 3', 'label page 1');
-  ok((await text('.msgs .msg .md')).startsWith('Pesan nomor 1 di #general'), 'oldest message first');
+  eq(await text('.ch-head .pg-label'), 'Page 1 of 3', 'label page 1');
+  ok((await text('.msgs .msg .md')).startsWith('Message number 1 in #general'), 'oldest message first');
   ok(await ev(() => document.querySelector('.ch-head .pg-prev').disabled && document.querySelector('.ch-head .pg-first').disabled), 'older/first disabled on page 1');
   return `500-message page rendered in ${renderMs} ms`;
 });
@@ -333,7 +334,7 @@ await step('paging: older (page 2, 500 msgs, fast render), first page, hash upda
 await step('reload restores the page from the hash', async () => {
   await page.reload();
   await waitReady(ID.chGeneral, 1);
-  eq(await text('.ch-head .pg-label'), 'Halaman 1 dari 3', 'label after reload');
+  eq(await text('.ch-head .pg-label'), 'Page 1 of 3', 'label after reload');
   eq(await ev(() => document.querySelector('.sb-item[aria-current="page"]') && document.querySelector('.sb-item[aria-current="page"]').getAttribute('data-ch')), ID.chGeneral, 'active channel');
   return 'ok';
 });
@@ -372,38 +373,38 @@ await step('reply on page 3 jumps to its target on page 1 (searched page) and hi
 
 // ------------------------------------------------------------------------------------------------ message variants
 await step('open the all-variants channel', async () => {
-  await page.click(`.sb-ch[data-ch="${ID.chVarian}"]`);
-  await waitReady(ID.chVarian, 1);
+  await page.click(`.sb-ch[data-ch="${ID.chVariants}"]`);
+  await waitReady(ID.chVariants, 1);
   eq(await count('.msgs .msg'), variantChunk.length, 'all messages rendered');
   return `${variantChunk.length} messages`;
 });
 
 await step('markdown: headers, subtext, bold/italic/underline/strike, code, pre, quotes, lists, escapes', async () => {
   const m = msg('markdown');
-  eq(await texts(`${m} h1`), ['Judul H1'], 'h1');
-  eq(await texts(`${m} h2`), ['Judul H2'], 'h2');
-  eq(await texts(`${m} h3`), ['Judul H3'], 'h3');
-  eq(await texts(`${m} .md-sub`), ['subteks kecil'], 'subtext');
-  eq(await texts(`${m} .md > strong`), ['tebal', 'tebal miring'], 'strong');
-  eq(await texts(`${m} .md > em`), ['miring', 'miring juga'], 'em');
-  eq(await texts(`${m} strong > em`), ['tebal miring'], 'bold italic');
-  eq(await texts(`${m} u`), ['garis bawah'], 'underline');
-  eq(await texts(`${m} s`), ['coret'], 'strike');
-  eq(await texts(`${m} code.md-code`), ['kode inline'], 'inline code');
-  eq(await texts(`${m} blockquote`), ['kutipan satu baris'], 'quote');
-  eq(await texts(`${m} .md > ul > li`), ['item satu', 'item duasub item', 'item bintang'], 'bullet list (- and *)');
+  eq(await texts(`${m} h1`), ['Heading H1'], 'h1');
+  eq(await texts(`${m} h2`), ['Heading H2'], 'h2');
+  eq(await texts(`${m} h3`), ['Heading H3'], 'h3');
+  eq(await texts(`${m} .md-sub`), ['small subtext'], 'subtext');
+  eq(await texts(`${m} .md > strong`), ['bold', 'bold italic'], 'strong');
+  eq(await texts(`${m} .md > em`), ['italic', 'also italic'], 'em');
+  eq(await texts(`${m} strong > em`), ['bold italic'], 'bold italic');
+  eq(await texts(`${m} u`), ['underline'], 'underline');
+  eq(await texts(`${m} s`), ['strike'], 'strike');
+  eq(await texts(`${m} code.md-code`), ['inline code'], 'inline code');
+  eq(await texts(`${m} blockquote`), ['single line quote'], 'quote');
+  eq(await texts(`${m} .md > ul > li`), ['first item', 'second itemnested item', 'star item'], 'bullet list (- and *)');
   eq(await count(`${m} .md > ul`), 1, 'one bullet list');
-  eq(await texts(`${m} .md > ul > li > ul > li`), ['sub item'], 'nested list');
-  eq(await texts(`${m} .md > ol > li`), ['nomor satu', 'nomor dua'], 'ordered list');
-  ok((await text(`${m} .md`)).includes('escape: *bukan miring* dan snake_case_name tetap biasa'), 'escapes + snake_case');
+  eq(await texts(`${m} .md > ul > li > ul > li`), ['nested item'], 'nested list');
+  eq(await texts(`${m} .md > ol > li`), ['first number', 'second number'], 'ordered list');
+  ok((await text(`${m} .md`)).includes('escape: *plain text* and snake_case_name stays plain'), 'escapes + snake_case');
   const code = msg('code');
   eq(await count(`${code} pre.md-pre > code`), 1, 'fenced code block');
-  ok((await text(`${code} pre`)).includes('const x = 1 < 2 && "<b>bukan html</b>";'), 'code text');
+  ok((await text(`${code} pre`)).includes('const x = 1 < 2 && "<b>plain HTML</b>";'), 'code text');
   eq(await count(`${code} pre b`), 0, 'no html inside code');
   eq(await ev((s) => getComputedStyle(document.querySelector(s)).fontFamily.toLowerCase().includes('mono'), `${code} pre`), true, 'monospace');
   const q = msg('quoteAll');
-  ok((await text(`${q} blockquote`)).includes('baris ketiga tebal'), '>>> quote');
-  eq(await texts(`${q} blockquote strong`), ['tebal'], 'markdown inside quote');
+  ok((await text(`${q} blockquote`)).includes('third line bold'), '>>> quote');
+  eq(await texts(`${q} blockquote strong`), ['bold'], 'markdown inside quote');
   return 'all forms';
 });
 
@@ -420,7 +421,7 @@ await step('spoiler text is hidden until clicked (and works from the keyboard)',
     const n = document.querySelector(s);
     return { cls: n.className, color: getComputedStyle(n).color, text: n.textContent };
   }, sp);
-  ok(shown.cls.includes('revealed') && shown.color !== 'rgba(0, 0, 0, 0)' && shown.text === 'spoiler rahasia', `revealed spoiler ${JSON.stringify(shown)}`);
+  ok(shown.cls.includes('revealed') && shown.color !== 'rgba(0, 0, 0, 0)' && shown.text === 'secret spoiler', `revealed spoiler ${JSON.stringify(shown)}`);
   const kb = `${msg('xssMixed')} .spoiler`;
   await scrollToEl(kb);
   await page.focus(kb);
@@ -434,7 +435,7 @@ await step('links: http(s) only, new tab, noopener/noreferrer/nofollow; javascri
   const links = await ev((s) => Array.from(document.querySelectorAll(`${s} a`), (a) => ({ t: a.textContent, href: a.getAttribute('href'), target: a.target, rel: a.rel })), m);
   eq(links.map((l) => l.href), ['https://example.com/studio', 'https://example.org/path?q=1&x=2', 'https://example.net/no-embed', `https://example.com/${'a'.repeat(300)}`], 'anchors');
   ok(links.every((l) => l.target === '_blank' && l.rel === 'noopener noreferrer nofollow'), 'target/rel');
-  eq(links[0].t, 'situs kami (example.com)', 'masked link text + its real host');
+  eq(links[0].t, 'our site (example.com)', 'masked link text + its real host');
   ok(await ev((s) => Array.from(document.querySelectorAll(`${s} a`)).every((a) => a.getAttribute('dir') === 'ltr'), m), 'links are bidi-isolated');
   const body = await text(`${m} .md`);
   ok(body.includes(`[x](${XSS.js})`) && body.includes('[z](JaVaScRiPt:window.') && body.includes('[d](data:text/html,<script>window.__xss=1</script>)'), 'unsafe links visible as text');
@@ -443,7 +444,7 @@ await step('links: http(s) only, new tab, noopener/noreferrer/nofollow; javascri
 
 await step('mentions resolve through users / channels; @everyone/@here; unknown ids', async () => {
   const m = msg('mentions');
-  eq(await texts(`${m} .mention`), ['@Siti', '@Rina', '#general', '#channel-tidak-dikenal', '@peran', '@everyone', '@here', '@unknown-user'], 'mentions');
+  eq(await texts(`${m} .mention`), ['@Siti', '@Rina', '#general', '#unknown-channel', '@unknown-role', '@everyone', '@here', '@unknown-user'], 'mentions');
   eq(await ev((s) => document.querySelector(`${s} a.mention`).getAttribute('href'), m), `#/c/${ID.chGeneral}/3`, 'channel mention link');
   return 'ok';
 });
@@ -456,10 +457,11 @@ await step('custom emoji: image from emj (loads) / :name: fallback / jumbo', asy
   return `naturalWidth ${w}`;
 });
 
-await step('<t:...> timestamps in the reader locale', async () => {
+await step('<t:...> timestamps in English with a non-English browser locale', async () => {
   const ts = await ev((s) => Array.from(document.querySelectorAll(`${s} time.ts-mention`), (t) => [t.getAttribute('datetime'), t.textContent]), msg('timestamps'));
   eq(ts.length, 8, 'timestamp count (styles F R d t default D T f)');
   ok(ts.every(([d, t]) => d === '2025-11-21T08:00:00.000Z' && t.length > 3 && !t.includes('<t:')), JSON.stringify(ts));
+  ok(ts[0][1].includes('Friday, November 21, 2025'), JSON.stringify(ts));
   return ts.map((x) => x[1]).slice(0, 2).join(' | ');
 });
 
@@ -484,7 +486,7 @@ await step('grouping (same author < 7 min), day separators, unknown authors, bot
   ok((await cls('group2')).includes('msg--compact') && (await cls('group3')).includes('msg--compact'), 'grouped');
   ok(!(await cls('afterGap')).includes('msg--compact'), 'new group after 10 min');
   eq(await count('.msgs .day-sep'), 3, 'day separators');
-  eq(await text(`${msg('ghostNamed')} .msg-author`), 'Pengguna Terhapus', 'an fallback');
+  eq(await text(`${msg('ghostNamed')} .msg-author`), 'Deleted User', 'an fallback');
   eq(await text(`${msg('ghostUnnamed')} .msg-author`), 'Unknown', 'Unknown fallback');
   eq(await text(`${msg('botPlain')} .badge-bot`), 'BOT', 'bot badge');
   ok((await cls('mentionMe')).includes('msg--mention'), 'mention of the account highlighted');
@@ -493,21 +495,21 @@ await step('grouping (same author < 7 min), day separators, unknown authors, bot
 
 await step('reply preview + missing original; clicking jumps within the page', async () => {
   eq(await text(`${msg('reply')} .reply-author`), '@Budi Santoso', 'reply author');
-  ok((await text(`${msg('reply')} .reply-text`)).startsWith('# Judul H1'), 'reply snippet');
-  eq(await text(`${msg('replyMissing')} .reply-missing`), 'pesan asli tidak ada', 'missing original');
+  ok((await text(`${msg('reply')} .reply-text`)).startsWith('# Heading H1'), 'reply snippet');
+  eq(await text(`${msg('replyMissing')} .reply-missing`), 'original message unavailable', 'missing original');
   await scrollToEl(msg('reply'));
   await page.click(`${msg('reply')} .reply-jump`);
   await page.waitForSelector(`${msg('markdown')}.msg--target`);
-  eq(await ev(() => location.hash), `#/c/${ID.chVarian}/1/${V.markdown}`, 'hash');
+  eq(await ev(() => location.hash), `#/c/${ID.chVariants}/1/${V.markdown}`, 'hash');
   return 'ok';
 });
 
-await step('forward block: "Diteruskan" label, content, attachment, embed, origin', async () => {
+await step('forward block: "Forwarded" label, content, attachment, embed, origin', async () => {
   const f = `${msg('forward')} .fw`;
-  eq(await text(`${f} .fw-label`), 'Diteruskan', 'label');
-  eq(await texts(`${f} .md strong`), ['rilis'], 'content markdown');
+  eq(await text(`${f} .fw-label`), 'Forwarded', 'label');
+  eq(await texts(`${f} .md strong`), ['release'], 'content markdown');
   const w = await imageLoaded(`${f} img.att-img`);
-  eq(await text(`${f} .embed-title a`), 'Embed di dalam forward (example.com)', 'embed');
+  eq(await text(`${f} .embed-title a`), 'Forwarded embed (example.com)', 'embed');
   ok((await text(`${f} .fw-meta`)).includes('#general'), 'origin channel');
   return `image ${w}px`;
 });
@@ -533,9 +535,9 @@ await step('rich embed: colour bar, author, title link, description, fields grid
   }, msg('embeds'));
   eq(info.colour, 'rgb(88, 101, 242)', 'colour bar');
   eq(info.provider, ['Example News', 'YouTube'], 'providers');
-  eq(info.author, 'https://example.com/penulis', 'author link');
-  eq(info.title, ['https://example.com/artikel', 'Judul embed kaya (example.com)'], 'title link (+ its real host)');
-  eq(info.desc, ['tebal'], 'description markdown');
+  eq(info.author, 'https://example.com/author', 'author link');
+  eq(info.title, ['https://example.com/article', 'Rich embed title (example.com)'], 'title link (+ its real host)');
+  eq(info.desc, ['bold text'], 'description markdown');
   eq([info.fields, info.inline], [4, 3], 'fields grid (3 inline)');
   ok(MEDIA_RE.test(info.imgSrc), 'local embed image');
   eq(info.remoteA, ['https://cdn.example.com/thumbnail-remote.png'], 'remote-only thumbnail is a link');
@@ -555,9 +557,9 @@ await step('attachments: png/gif inline (loaded), click opens the file in a new 
   eq(await count(`${m} .att:nth-of-type(1) a.att-img-link[target="_blank"][rel="noopener noreferrer nofollow"]`), 1, 'png opens in a new tab');
   // SVG would run script if opened as a document (also via the browser's own "Open image in new tab").
   eq(await count(`${m} .att:nth-of-type(3) a, ${m} .att:nth-of-type(3) img`), 0, 'svg: no link, no <img>');
-  ok((await text(`${m} .att:nth-of-type(3) .att-note`)).includes('Demi keamanan'), 'svg card explains');
+  ok((await text(`${m} .att:nth-of-type(3) .att-note`)).includes('Open this file type directly'), 'svg card explains');
   eq(await count('img[src$=".svg"]'), 0, 'no svg <img> anywhere');
-  eq(await texts(`${m} .att-name`), ['foto-kantor.png', 'animasi.gif', 'logo.svg'], 'file names');
+  eq(await texts(`${m} .att-name`), ['office-photo.png', 'animation.gif', 'logo.svg'], 'file names');
   const [popup] = await Promise.all([context.waitForEvent('page', { timeout: 10000 }), page.click(`${m} .att:nth-of-type(1) a`)]);
   await popup.waitForLoadState('load');
   const url = popup.url();
@@ -585,17 +587,17 @@ await step('attachments: video + audio with controls (metadata loads)', async ()
 
 await step('attachments: file cards (pdf/txt open links), html never linked, xss file name as text', async () => {
   const m = msg('files');
-  eq(await texts(`${m} .att-file .att-name`), ['laporan.pdf', 'catatan.txt', 'halaman.html'], 'cards');
+  eq(await texts(`${m} .att-file .att-name`), ['report.pdf', 'notes.txt', 'page.html'], 'cards');
   const opens = await ev((s) => Array.from(document.querySelectorAll(`${s} .att-file a`), (a) => [a.textContent, a.getAttribute('href').endsWith('.pdf') || a.getAttribute('href').endsWith('.txt'), a.target]), m);
-  eq(opens, [['Buka', true, '_blank'], ['Buka', true, '_blank']], 'open links');
-  ok((await text(`${m} .att-file:nth-of-type(3) .att-note`)).includes('Demi keamanan'), 'html explained, not linked');
+  eq(opens, [['Open', true, '_blank'], ['Open', true, '_blank']], 'open links');
+  ok((await text(`${m} .att-file:nth-of-type(3) .att-note`)).includes('Open this file type directly'), 'html explained, not linked');
   ok((await texts(`${m} .att-size`)).every((s) => /\d/.test(s)), 'sizes');
   ok((await texts(`${m} .att-name`)).includes(`${XSS.img}.png`), 'xss file name shown as text');
   return 'ok';
 });
 
 await step('attachments: skipped files say why', async () => {
-  eq(await texts(`${msg('skipped')} .att-note`), ['File tidak diunduh (terlalu besar)', 'File tidak diunduh (gagal)', 'File tidak diunduh (dimatikan)', 'File tidak diunduh (diblokir)', 'File tidak tersedia di arsip'], 'notes');
+  eq(await texts(`${msg('skipped')} .att-note`), ['File was not downloaded (too large)', 'File was not downloaded (failed)', 'File was not downloaded (disabled)', 'File was not downloaded (blocked)', 'File unavailable in the archive'], 'notes');
   ok((await texts(`${msg('skipped')} .att-size`))[0].includes('MB'), 'size of skipped file');
   return 'ok';
 });
@@ -614,7 +616,7 @@ await step('spoiler attachment is blurred until clicked', async () => {
 
 await step('sticker (image + name-only), reactions (me highlighted, custom emoji), poll', async () => {
   eq(await imageLoaded(`${msg('sticker')} img.sticker`), 160, 'sticker image');
-  ok((await text(`${msg('stickerXss')} .sticker-missing`)).includes(`${XSS.svg} stiker`), 'sticker name as text');
+  ok((await text(`${msg('stickerXss')} .sticker-missing`)).includes(`${XSS.svg} sticker`), 'sticker name as text');
   const r = msg('reactions');
   eq(await texts(`${r} .reaction-count`), ['3', '2', '1', '12'], 'reaction counts');
   eq(await count(`${r} .reaction.me`), 1, 'me');
@@ -622,18 +624,18 @@ await step('sticker (image + name-only), reactions (me highlighted, custom emoji
   eq(await imageLoaded(`${r} .reaction img.emoji`), 48, 'custom reaction image');
   eq(await texts(`${r} .reaction-name`), [':dance:'], 'custom reaction without image');
   const p = msg('poll');
-  eq(await text(`${p} .poll-q`), `Pilih engine ${XSS.script}`, 'poll question');
+  eq(await text(`${p} .poll-q`), `Choose an engine ${XSS.script}`, 'poll question');
   eq(await texts(`${p} .poll-ans-text`), ['Godot', 'Unity', XSS.img], 'answers');
   eq(await count(`${p} progress`), 3, 'bars');
-  ok((await text(`${p} .poll-meta`)).includes('6 suara'), 'total votes');
+  ok((await text(`${p} .poll-meta`)).includes('6 votes'), 'total votes');
   return 'ok';
 });
 
-await step('pinned marker, "(diedit)" with time tooltip, deleted strike + "dihapus" badge', async () => {
-  ok((await text(`${msg('pinned')} .pin-badge`)).includes('disematkan'), 'pinned');
-  eq(await text(`${msg('edited')} .edited`), '(diedit)', 'edited');
-  ok((await ev((s) => document.querySelector(s).title, `${msg('edited')} .edited`)).startsWith('Diedit '), 'edited tooltip');
-  eq(await text(`${msg('deleted')} .badge-del`), 'dihapus', 'deleted badge');
+await step('pinned marker, "(edited)" with time tooltip, deleted strike + "deleted" badge', async () => {
+  eq(await text(`${msg('pinned')} .pin-badge`), 'Pinned', 'pinned badge');
+  eq(await text(`${msg('edited')} .edited`), '(edited)', 'edited');
+  ok((await ev((s) => document.querySelector(s).title, `${msg('edited')} .edited`)).startsWith('Edited '), 'edited tooltip');
+  eq(await text(`${msg('deleted')} .badge-del`), 'deleted', 'deleted badge');
   ok((await ev((s) => getComputedStyle(document.querySelector(s)).textDecorationLine, `${msg('deleted')} .md`)).includes('line-through'), 'strike');
   return 'ok';
 });
@@ -663,26 +665,26 @@ await step('link spoofing, overlong masked link, mention inside a link, reply to
   ok(puny.href.includes('xn--') && puny.host.includes('xn--'), `look-alike host shown as punycode: ${JSON.stringify(puny)}`);
   eq(await count(`${msg('longMasked')} a`), 0, 'overlong masked link is not a link');
   const longText = await text(`${msg('longMasked')} .md`);
-  ok(longText.startsWith('sebelum [teks tetap terlihat](https://a.example/') && longText.endsWith(') sesudah'), 'overlong masked link stays visible as text');
+  ok(longText.startsWith('before [text stays visible](https://a.example/') && longText.endsWith(') after'), 'overlong masked link stays visible as text');
   eq(await texts(`${msg('mentionInLink')} a span.mention`), ['#general'], 'channel mention inside a link is a plain pill');
   eq(await count('a a'), 0, 'no nested links anywhere');
   eq(await count(`${msg('replyElsewhere')} button.reply-jump`), 0, 'reply into an unarchived channel is not clickable');
-  ok((await text(`${msg('replyElsewhere')} .reply-elsewhere`)).includes('Pesan di channel lain'), 'its preview is still shown');
+  ok((await text(`${msg('replyElsewhere')} .reply-elsewhere`)).includes('Message in another channel'), 'its preview is still shown');
   eq(await count(`${msg('hugeImage')} .att img`), 0, '30000 x 30000 image is not decoded inline');
-  ok((await text(`${msg('hugeImage')} .att-note`)).includes('Gambar sangat besar'), 'huge image explained');
+  ok((await text(`${msg('hugeImage')} .att-note`)).includes('Preview unavailable for this large image'), 'huge image explained');
   eq(await count(`${msg('hugeImage')} .att a.att-open`), 1, 'huge image can still be opened on purpose');
   return 'ok';
 });
 
-await step('thread link "Thread: name — N pesan" opens the thread', async () => {
+await step('thread link "Thread: name — N messages" opens the thread', async () => {
   const t = `${msg('threadStarter')} .thread-link`;
-  eq(await text(t), 'Thread:Thread panjang — 620 pesan', 'thread link text');
+  eq(await text(t), 'Thread:Long thread — 620 messages', 'thread link text');
   await scrollToEl(t);
   await page.click(t);
   await waitReady(ID.thLong, 2);
-  eq(await text('.ch-title-text'), 'Thread panjang', 'thread opened');
-  ok((await text('.crumbs')).includes('diskusi'), 'parent channel in crumbs');
-  ok(await ev((id) => !document.getElementById(`t-${id}`).hidden, ID.chDiskusi), 'thread list expanded in the sidebar');
+  eq(await text('.ch-title-text'), 'Long thread', 'thread opened');
+  ok((await text('.crumbs')).includes('discussion'), 'parent channel in crumbs');
+  ok(await ev((id) => !document.getElementById(`t-${id}`).hidden, ID.chDiscussion), 'thread list expanded in the sidebar');
   return 'ok';
 });
 
@@ -697,7 +699,7 @@ await step('reply to a message that was never archived: found absent by binary s
   const gen = man.guilds[0].channels.find((c) => c.id === ID.chGeneral);
   let nextId = BigInt(sample.generalIds[sample.generalIds.length - 1]);
   for (let n = 4; n <= 8; n++) {
-    const msgs = Array.from({ length: 500 }, (_, k) => ({ id: String((nextId += 4194304n)), ts: new Date(Date.UTC(2026, 9, 20, 0, n * 600 + k)).toISOString(), a: ID.budi, ty: 0, c: `Tambahan ${n}.${k}` }));
+    const msgs = Array.from({ length: 500 }, (_, k) => ({ id: String((nextId += 4194304n)), ts: new Date(Date.UTC(2026, 9, 20, 0, n * 600 + k)).toISOString(), a: ID.budi, ty: 0, c: `Extra message ${n}.${k}` }));
     fs.writeFileSync(path.join(dir, 'data', 'c', ID.chGeneral, `${n}.js`), `window.SOLO_ARCHIVE.page(${JSON.stringify(ID.chGeneral)}, ${n}, ${JSON.stringify(msgs)});\n`);
   }
   gen.pages = 8;
@@ -706,7 +708,7 @@ await step('reply to a message that was never archived: found absent by binary s
   await go(`#/c/${ID.chGeneral}/3`);
   await page.reload();
   await waitReady(ID.chGeneral, 3);
-  eq(await text('.ch-head .pg-label'), 'Halaman 3 dari 8', 'channel now has 8 pages');
+  eq(await text('.ch-head .pg-label'), 'Page 3 of 8', 'channel now has 8 pages');
   const loads = () => requests.filter((r) => r.url.includes(`/data/c/${ID.chGeneral}/`) && r.initiator !== 'playwright').length;
   const before = loads();
   const sel = `#m-${sample.generalIds[1150]}`;
@@ -714,7 +716,7 @@ await step('reply to a message that was never archived: found absent by binary s
   await page.click(`${sel} .reply-jump`);
   await page.waitForFunction(() => {
     const t = document.querySelector('.toast');
-    return t && !t.hidden && t.textContent.includes('tidak ada di arsip');
+    return t && !t.hidden && t.textContent.includes('missing from the archive');
   });
   await sleep(300);
   const extra = loads() - before;
@@ -725,7 +727,7 @@ await step('reply to a message that was never archived: found absent by binary s
   for (let n = 4; n <= 8; n++) fs.rmSync(path.join(dir, 'data', 'c', ID.chGeneral, `${n}.js`));
   await page.reload();
   await waitReady(ID.chGeneral, 3);
-  eq(await text('.ch-head .pg-label'), 'Halaman 3 dari 3', 'sample restored');
+  eq(await text('.ch-head .pg-label'), 'Page 3 of 3', 'sample restored');
   return `${extra} chunk loads for an 8-page channel`;
 });
 
@@ -735,14 +737,14 @@ await step('search: unique token in a thread (page 1 of 2) found, highlighted, c
   await page.press('#q', 'Enter');
   await waitSearch(page, SEARCH_TOKEN);
   eq(await ev(() => location.hash), `#/s/${SEARCH_TOKEN}`, 'search hash');
-  ok(/Selesai: (\d+) \/ \1 bagian/.test(await text('.sr-status-text')), `progress ${await text('.sr-status-text')}`);
+  ok(/Done: (\d+) \/ \1 chunks/.test(await text('.sr-status-text')), `progress ${await text('.sr-status-text')}`);
   eq(await count('.sr-item'), 1, 'one result');
   eq(await texts('.sr-item mark'), [SEARCH_TOKEN], 'highlight in snippet');
-  ok((await text('.sr-group-title')).includes('Thread panjang'), 'grouped by channel');
+  ok((await text('.sr-group-title')).includes('Long thread'), 'grouped by channel');
   await page.click('.sr-item');
   await waitReady(ID.thLong, 1);
   eq(await ev(() => location.hash), `#/c/${ID.thLong}/1/${sample.tokenMessageId}`, 'result hash');
-  eq(await text('.ch-head .pg-label'), 'Halaman 1 dari 2', 'opened page 1');
+  eq(await text('.ch-head .pg-label'), 'Page 1 of 2', 'opened page 1');
   await page.waitForSelector(`#m-${sample.tokenMessageId}.msg--target`);
   eq(await texts(`#m-${sample.tokenMessageId} mark.hit`), [SEARCH_TOKEN], 'match highlighted in the message');
   const inView = await ev((id) => {
@@ -761,20 +763,20 @@ await step('search: case-insensitive, author / attachment / embed text, capped a
   await go('#/s/zebra-quokka');
   await waitSearch(page, 'zebra-quokka');
   eq(await count('.sr-item'), 1, 'case-insensitive');
-  await go(`#/s/${encodeURIComponent('laporan.pdf')}`);
-  await waitSearch(page, 'laporan.pdf');
+  await go(`#/s/${encodeURIComponent('report.pdf')}`);
+  await waitSearch(page, 'report.pdf');
   eq(await count('.sr-item'), 1, 'attachment name');
-  await go(`#/s/${encodeURIComponent('Embed di dalam forward')}`);
-  await waitSearch(page, 'Embed di dalam forward');
+  await go(`#/s/${encodeURIComponent('Forwarded embed')}`);
+  await waitSearch(page, 'Forwarded embed');
   eq(await count('.sr-item'), 1, 'forward embed text');
-  await go(`#/s/${encodeURIComponent('Pengguna Terhapus')}`);
-  await waitSearch(page, 'Pengguna Terhapus');
+  await go(`#/s/${encodeURIComponent('Deleted User')}`);
+  await waitSearch(page, 'Deleted User');
   eq(await count('.sr-item'), 1, 'author name');
-  await go(`#/s/${encodeURIComponent('Pesan nomor')}`);
-  await waitSearch(page, 'Pesan nomor');
+  await go(`#/s/${encodeURIComponent('Message number')}`);
+  await waitSearch(page, 'Message number');
   eq(await count('.sr-item'), 500, 'capped at 500');
-  ok((await text('.sr-status-text')).includes('dibatasi 500'), 'cap explained');
-  // Cancel: click "Batal" right after the search starts (our hashchange listener runs after the viewer's).
+  ok((await text('.sr-status-text')).includes('showing the first 500'), 'cap explained');
+  // Cancel: click "Cancel" right after the search starts (our hashchange listener runs after the viewer's).
   await ev(
     () =>
       new Promise((resolve) => {
@@ -782,11 +784,11 @@ await step('search: case-insensitive, author / attachment / embed text, capped a
           document.querySelector('.sr-cancel').click();
           resolve();
         }, { once: true });
-        location.hash = '#/s/tidak-ada-di-mana-pun';
+        location.hash = '#/s/no-matching-message';
       }),
   );
-  await waitSearch(page, 'tidak-ada-di-mana-pun', 'cancelled');
-  ok((await text('.sr-status-text')).startsWith('Dibatalkan'), 'cancel status');
+  await waitSearch(page, 'no-matching-message', 'cancelled');
+  ok((await text('.sr-status-text')).startsWith('Cancelled'), 'cancel status');
   return 'ok';
 });
 
@@ -797,7 +799,7 @@ await step('missing chunk file shows a clear message (no hang)', async () => {
   phase = 'missing-chunk';
   await go(`#/c/${post}`);
   await page.waitForSelector('.msgs[data-state="error"] .chunk-error', { timeout: 10000 });
-  ok((await text('.chunk-error')).includes('tidak ditemukan'), 'message');
+  ok((await text('.chunk-error')).includes('could not be found'), 'message');
   phase = 'main';
   return await text('.chunk-error h2');
 });
@@ -806,16 +808,16 @@ await step('DMs, xss-named thread / channels / guild render their names as text'
   await go(`#/c/${ID.dmXss}/1`);
   await waitReady(ID.dmXss, 1);
   eq(await text('.ch-title-text'), XSS_USER_NAME, 'dm title');
-  eq(await texts('.msgs .md'), [`Halo dari ${XSS_USER_NAME}`, XSS.script, 'Siapa ini?'], 'dm messages');
+  eq(await texts('.msgs .md'), [`Hello from ${XSS_USER_NAME}`, XSS.script, 'Who is this?'], 'dm messages');
   await go(`#/c/${ID.thXss}/1`);
   await waitReady(ID.thXss, 1);
   eq(await text('.ch-title-text'), XSS.img, 'thread title');
   await go(`#/c/${ID.chOldXss}/1`);
   await waitReady(ID.chOldXss, 1);
-  ok((await text('.crumbs')).includes(`Server Lama ${XSS.svg}`), 'guild name in crumbs');
+  ok((await text('.crumbs')).includes(`Former Server ${XSS.svg}`), 'guild name in crumbs');
   await go(`#/c/${ID.chXss}/1`);
   await waitReady(ID.chXss, 1);
-  ok((await text('.ch-topic')).includes(`${XSS.img} topik berbahaya`), 'topic');
+  ok((await text('.ch-topic')).includes(`${XSS.img} unsafe topic`), 'topic');
   await go(`#/c/${ID.gdm}/1`);
   await waitReady(ID.gdm, 1);
   eq(await count('.msgs .msg--sys'), 3, 'group DM system lines');
@@ -823,8 +825,8 @@ await step('DMs, xss-named thread / channels / guild render their names as text'
 });
 
 await step('XSS: payloads visible as text, nothing executed, no unsafe nodes or attributes', async () => {
-  await go(`#/c/${ID.chVarian}/1`);
-  await waitReady(ID.chVarian, 1);
+  await go(`#/c/${ID.chVariants}/1`);
+  await waitReady(ID.chVariants, 1);
   eq(await text(`${msg('xssScript')} .md`), XSS.script, 'script payload as text');
   eq(await text(`${msg('xssImg')} .md`), XSS.img, 'img payload as text');
   eq(await text(`${msg('xssSvg')} .md`), XSS.svg, 'svg payload as text');
@@ -835,7 +837,7 @@ await step('XSS: payloads visible as text, nothing executed, no unsafe nodes or 
   // The description is markdown: "window.__xss ... window.__" legitimately becomes underline (as on Discord), so check
   // the payload fragments as text and that the markdown made no element other than <u>.
   const desc = await text(`${msg('embedXss')} .embed-desc`);
-  ok(desc.includes('<img src=x onerror="window.') && desc.includes('"><svg onload=window.') && desc.includes('[klik](javascript:window.'), `embed description as text: ${desc}`);
+  ok(desc.includes('<img src=x onerror="window.') && desc.includes('"><svg onload=window.') && desc.includes('[click](javascript:window.'), `embed description as text: ${desc}`);
   eq(await ev((s) => Array.from(document.querySelectorAll(`${s} .embed-desc *`), (n) => n.tagName), msg('embedXss')), ['U'], 'only markdown underline inside');
   eq(await text(`${msg('embedXss')} .embed-field-name`), XSS.script, 'embed field as text');
   ok((await text('#sidebar')).includes(XSS.script) && (await text('#sidebar')).includes(XSS.svg) && (await text('#sidebar')).includes(XSS_USER_NAME), 'names in the sidebar as text');
@@ -899,7 +901,7 @@ await step('dark-mode toggle works and is remembered (localStorage)', async () =
   eq(await ev(() => document.documentElement.getAttribute('data-theme')), 'dark', 'data-theme');
   eq(await bg(), 'rgb(49, 51, 56)', 'dark background');
   await page.reload();
-  await waitReady(ID.chVarian, 1);
+  await waitReady(ID.chVariants, 1);
   eq(await bg(), 'rgb(49, 51, 56)', 'dark after reload');
   await page.click('.theme-btn');
   eq(await bg(), 'rgb(255, 255, 255)', 'light again');
@@ -919,8 +921,8 @@ phase = 'phone';
 const phone = await newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'dark', ...LOCALE });
 const pev = (fn, arg) => phone.page.evaluate(fn, arg);
 await step('phone (390 px): sidebar is a drawer, no horizontal scroll anywhere, dark via prefers-color-scheme', async () => {
-  await phone.page.goto(`${fileUrl}#/c/${ID.chVarian}/1`);
-  await waitPage(phone.page, ID.chVarian, 1);
+  await phone.page.goto(`${fileUrl}#/c/${ID.chVariants}/1`);
+  await waitPage(phone.page, ID.chVariants, 1);
   eq(await pev(() => getComputedStyle(document.body).backgroundColor), 'rgb(49, 51, 56)', 'dark from the OS preference');
   const closed = await pev(() => {
     const r = document.getElementById('sidebar').getBoundingClientRect();
@@ -960,10 +962,10 @@ await step('phone (390 px): sidebar is a drawer, no horizontal scroll anywhere, 
   await phone.page.keyboard.press('Escape');
   ok(!(await pev(() => document.getElementById('app').classList.contains('drawer-open'))), 'Escape closes the drawer');
   await phone.page.evaluate(() => {
-    location.hash = '#/s/Lowongan';
+    location.hash = '#/s/Job%20opening';
   });
-  await waitSearch(phone.page, 'Lowongan');
-  ok((await pev(() => document.querySelector('.sr-status-text').textContent)).includes('1 bagian gagal dimuat'), 'search reports the deleted chunk');
+  await waitSearch(phone.page, 'Job opening');
+  ok((await pev(() => document.querySelector('.sr-status-text').textContent)).includes('1 chunk failed to load'), 'search reports the deleted chunk');
   await overflow('search');
   await phone.page.evaluate(() => {
     location.hash = '#/';
@@ -976,8 +978,8 @@ await step('phone (390 px): sidebar is a drawer, no horizontal scroll anywhere, 
 await step('phone screenshot', async () => {
   await phone.page.evaluate((h) => {
     location.hash = h;
-  }, `#/c/${ID.chVarian}/1`);
-  await waitPage(phone.page, ID.chVarian, 1);
+  }, `#/c/${ID.chVariants}/1`);
+  await waitPage(phone.page, ID.chVariants, 1);
   await phone.page.evaluate((s) => {
     const n = document.querySelector(s);
     const m = document.getElementById('main');
@@ -1079,7 +1081,7 @@ await step('half-extracted archive (no data/ folder) explains itself instead of 
   await p.goto(pathToFileURL(path.join(bare, 'index.html')).href);
   await p.waitForFunction(() => document.getElementById('boot-fallback') && document.getElementById('boot-fallback').classList.contains('boot-now'));
   const msgText = await p.evaluate(() => document.getElementById('boot-msg').textContent);
-  ok(msgText.includes('Data arsip tidak ditemukan'), msgText);
+  ok(msgText.includes('Archive data is missing'), msgText);
   eq(await p.evaluate(() => getComputedStyle(document.getElementById('boot-fallback')).visibility), 'visible', 'message visible');
   await p.close();
   return msgText.slice(0, 60);

@@ -102,7 +102,7 @@ function load() {
     }),
     // Big servers (more than LARGE_GUILD_MEMBER_THRESHOLD members) stream their messages only to a session that opened
     // them. Solo opens them in its Discord tab like a person (a click in the server bar), one at a time, then goes back
-    // to the Direct Messages home. The owner's switch "Pantau server besar juga" (Pengaturan) is the on / off.
+    // to the Direct Messages home. The owner's switch "Monitor large servers too" (Settings) is the on / off.
     bigServers: Object.freeze({
       // Rolling-hour cap on server opens. A fresh session (READY) needs every big server opened again; a RESUME keeps
       // them (upstream prod 11-10..11-18: 199 of 203 RESUMEs kept the subscription, 0 of 70 READYs did), and upstream
@@ -172,8 +172,8 @@ function load() {
     }),
     // Store-all must never fill the disk silently. Below pauseFreeBytes free (or above maxDbBytes of database), messages
     // of unwatched server channels are no longer stored (DMs, group DMs and watched channels still are); below
-    // stopFreeBytes nothing new is stored. Live messages still show in the Live feed (marked "tidak disimpan"); the
-    // Akun page, a health event and the Live page say so. checkEveryMs = how often the numbers are read.
+    // stopFreeBytes nothing new is stored. Live messages still show in the Live feed (marked "not stored"); the
+    // Account page, a health event and the Live page say so. checkEveryMs = how often the numbers are read.
     storage: Object.freeze({
       pauseFreeBytes: int("STORAGE_PAUSE_FREE_BYTES", 10 * 1024 ** 3, { min: 0 }),
       stopFreeBytes: int("STORAGE_STOP_FREE_BYTES", 3 * 1024 ** 3, { min: 0 }),

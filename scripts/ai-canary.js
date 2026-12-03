@@ -31,12 +31,12 @@ try {
     url: null,
     input: "text",
     body: custom
-      ? "[CANARY - synthetic test post, ignore] Halo, boleh minta penawaran harga untuk bikin game puzzle 2D di Android?"
+      ? "[CANARY - synthetic test post, ignore] Can I get a quote to build a 2D puzzle game for Android?"
       : "[CANARY - synthetic test post, ignore] Hiring: we need a Unity developer for a 2D mobile puzzle game, about 4 weeks of work, paid $800 per milestone. DM me with your portfolio.",
   });
   if (custom) {
     const result = await judgeCustom({
-      filter: { name: "Canary: minta harga", instruction: "pesan yang minta harga atau penawaran" },
+      filter: { name: "Canary: price requests", instruction: "price or quote" },
       userMessage,
       effort: filter.ok ? filter.filter.effort || "medium" : "medium",
       timeoutMs: 180_000,

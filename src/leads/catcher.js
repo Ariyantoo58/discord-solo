@@ -4,7 +4,7 @@
 // Both queues share hard limits and backoff for the selected Claude Code account:
 //   - only channels the owner ticked "leads" for (watch.leads, off by default), and only posts newer than that tick;
 //   - a hard cap on real AI calls per rolling hour and per rolling 24 h (LEADS_AI_MAX_PER_HOUR / _PER_DAY, counted
-//     in ai_call, failed calls too); when it is reached, nothing is called and the queue shows "menunggu kuota";
+//     in ai_call, failed calls too); when it is reached, nothing is called and the queue shows "waiting for quota";
 //   - after an AI error (5xx, timeout, 429, refused login, unreachable) calls pause, 1 min doubling to 30 min
 //     (one probe call when the pause ends), and the lead goes back to the queue WITHOUT burning one of its tries;
 // R3 (0.3.0): DMs and group DMs can be ticked for leads too (their link is https://discord.com/channels/@me/<c>/<m>),
@@ -40,7 +40,7 @@ const REUSE_WINDOW_H = 24;
 // Errors of the gateway itself (not of the post): they pause every call (the breaker) and never burn a lead's tries.
 export const GATEWAY_ERRORS = new Set(["timeout", "http_5xx", "transport", "rate_limited", "auth", "model_unavailable", "model_mismatch", "cancelled"]);
 // Of those, the ones a single post could cause (a post that always times out / 5xx): after this many on one lead it
-// is given up ("Gagal") so it cannot keep the breaker shut for every other post.
+// is given up ("Failed") so it cannot keep the breaker shut for every other post.
 const POST_SUSPECT_ERRORS = new Set(["timeout", "http_5xx"]);
 const MAX_GATEWAY_ERRORS_PER_LEAD = 5;
 
@@ -409,14 +409,14 @@ export class Catcher {
       // Nothing to judge with: leave the queue alone (no re-claim churn every tick, review #17).
       if (!(await aiAvailable())) {
         for (const table of ["lead", "filter_hit"]) {
-          await q(`UPDATE ${table} SET error_code = 'ai_not_configured', error_detail = 'AI belum tersambung' WHERE state = 'queued' AND error_code IS NULL`);
+          await q(`UPDATE ${table} SET error_code = 'ai_not_configured', error_detail = 'AI is not connected' WHERE state = 'queued' AND error_code IS NULL`);
         }
         this.lastProblem = { code: "ai_not_configured", at: new Date().toISOString() };
         return;
       }
       // B4: paused after gateway errors.
       if (this.breaker && Date.now() < this.breaker.until) {
-        await this._markWaiting("ai_paused", `AI dijeda sampai ${new Date(this.breaker.until).toISOString()} (${this.breaker.code})`);
+        await this._markWaiting("ai_paused", `AI is paused until ${new Date(this.breaker.until).toISOString()} (${this.breaker.code})`);
         return;
       }
       for (let i = 0; i < 20 && !this.stopped; i += 1) {
@@ -424,7 +424,7 @@ export class Catcher {
         const quota = await this.usage();
         if (quota.capped) {
           this.quotaState = quota;
-          await this._markWaiting("ai_quota", `Kuota AI habis (${quota.cappedBy === "day" ? `${quota.day.used}/${quota.day.cap} per 24 jam` : `${quota.hour.used}/${quota.hour.cap} per jam`})`);
+          await this._markWaiting("ai_quota", `AI quota reached (${quota.cappedBy === "day" ? `${quota.day.used}/${quota.day.cap} per 24 hours` : `${quota.hour.used}/${quota.hour.cap} per hour`})`);
           this.lastProblem = { code: "ai_quota", at: new Date().toISOString() };
           return;
         }
@@ -473,7 +473,7 @@ export class Catcher {
     }
     const filter = await getLeadFilter();
     if (!filter.ok) return this._wait(lead, filter.error, filter.detail, 10);
-    if (!(await aiAvailable())) return this._wait(lead, "ai_not_configured", "AI belum tersambung", 5);
+    if (!(await aiAvailable())) return this._wait(lead, "ai_not_configured", "AI is not connected", 5);
 
     const userMessage = renderFilterUserMessage({
       source: "discord",
@@ -488,7 +488,7 @@ export class Catcher {
       body: lead.body,
     });
     // The model gate (a pinned model answered by another one) pauses without any HTTP call: not an AI call, no breaker.
-    if (modelGateBlocks(filter.filter)) return this._wait(lead, "model_unavailable", "model yang diminta filter sedang tidak tersedia", 10);
+    if (modelGateBlocks(filter.filter)) return this._wait(lead, "model_unavailable", "The model requested by the filter is unavailable", 10);
     const healthyBefore = !this.breaker; // the gateway was fine before this call (no pause, no failed probe)
     const startedAt = Date.now();
     const { rows: call } = await q("INSERT INTO ai_call (lead_id) VALUES ($1) RETURNING id", [lead.id]);
@@ -520,7 +520,7 @@ export class Catcher {
       if (gatewayErrors >= MAX_GATEWAY_ERRORS_PER_LEAD) {
         await q(
           "UPDATE lead SET state = 'failed', gateway_errors = $2, error_code = $3, error_detail = $4, next_attempt_at = NULL WHERE id = $1",
-          [lead.id, gatewayErrors, result.errorCode, `gagal ${gatewayErrors}x di Claude Code: ${String(result.detail || "").slice(0, 250)}`]
+          [lead.id, gatewayErrors, result.errorCode, `Claude Code failed ${gatewayErrors} times: ${String(result.detail || "").slice(0, 250)}`]
         );
       } else {
         // Back in the queue after the pause; a lead that just failed goes behind the others (a different post probes next).
@@ -548,7 +548,7 @@ export class Catcher {
   async _judgeFilterHit(hit) {
     const filter = await getFilter(hit.filter_id);
     if (!filter?.enabled) {
-      await q("UPDATE filter_hit SET state = 'failed', error_code = 'filter_disabled', error_detail = 'filter dimatikan / dihapus', next_attempt_at = NULL WHERE id = $1", [hit.id]);
+      await q("UPDATE filter_hit SET state = 'failed', error_code = 'filter_disabled', error_detail = 'Filter disabled or deleted', next_attempt_at = NULL WHERE id = $1", [hit.id]);
       this.hub?.broadcast("filterhit.updated", await getFilterHit(hit.id));
       return;
     }
@@ -571,7 +571,7 @@ export class Catcher {
         return;
       }
     }
-    if (!(await aiAvailable())) return this._waitHit(hit, "ai_not_configured", "AI belum tersambung", 5);
+    if (!(await aiAvailable())) return this._waitHit(hit, "ai_not_configured", "AI is not connected", 5);
     const leadFilter = await getLeadFilter();
     const userMessage = renderFilterUserMessage({
       source: "discord",
@@ -615,7 +615,7 @@ export class Catcher {
           hit.id,
           gatewayErrors,
           result.errorCode,
-          `gagal ${gatewayErrors}x di Claude Code: ${String(result.detail || "").slice(0, 250)}`,
+          `Claude Code failed ${gatewayErrors} times: ${String(result.detail || "").slice(0, 250)}`,
         ]);
       } else {
         await q(

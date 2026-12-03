@@ -245,7 +245,7 @@ try {
   assert.ok(fake.control.requests().slice(beforeCachedGuild).every(({ kind, path }) => kind !== "page" || path !== cachedRoute));
   console.log("PASS a server channel served from cache is retried using sidebar clicks");
 
-  const pickerChannel = { channelId: summary.ids.chLong, channelName: "long-history", guildId, guildName: "Studio Kecil" };
+  const pickerChannel = { channelId: summary.ids.chLong, channelName: "long-history", guildId, guildName: "Small Studio" };
   await exportPage.evaluate(({ channelId, channelName, guildId, guildName }) => {
     const path = `/channels/${guildId}/${channelId}`;
     document.querySelector(`#sidebar-list a[href="${path}"]`).closest("li").remove();

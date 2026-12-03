@@ -48,16 +48,16 @@ export const ID = {
   guildA: '410000000000000001',
   guildB: '410000000000000002',
   catInfo: '420000000000000001',
-  catUmum: '420000000000000002',
+  catGeneral: '420000000000000002',
   catForum: '420000000000000003',
-  catSuara: '420000000000000004',
+  catVoice: '420000000000000004',
   catOld: '420000000000000005',
   chRules: '430000000000000001',
   chAnnounce: '430000000000000002',
   chXss: '430000000000000003',
   chGeneral: '430000000000000004',
-  chDiskusi: '430000000000000005',
-  chVarian: '430000000000000006',
+  chDiscussion: '430000000000000005',
+  chVariants: '430000000000000006',
   chNoAccess: '430000000000000007',
   chEmpty: '430000000000000008',
   chError: '430000000000000009',
@@ -326,9 +326,9 @@ export function makeSampleArchive(outDir) {
   );
   const webm = media.add(Buffer.from(TINY_WEBM_B64, 'base64'), 'webm');
   const wav = media.add(makeWav(0.6, 440), 'wav');
-  const pdf = media.add(makePdf('Contoh PDF dari arsip Discord Solo'), 'pdf');
-  const txtFile = media.add(Buffer.from('Halo! Ini file teks contoh dari arsip Discord Solo.\nBaris kedua.\n'), 'txt');
-  const htmlFile = media.add(Buffer.from('<!doctype html><title>x</title><script>window.__xss=1</script><p>halaman berbahaya</p>\n'), 'html');
+  const pdf = media.add(makePdf('Sample PDF from a Discord Solo archive'), 'pdf');
+  const txtFile = media.add(Buffer.from('Hello! This sample text file is from a Discord Solo archive.\nSecond line.\n'), 'txt');
+  const htmlFile = media.add(Buffer.from('<!doctype html><title>x</title><script>window.__xss=1</script><p>unsafe page</p>\n'), 'html');
 
   const att = (rel, n, ct, extra = {}) => ({ n, ct, sz: media.size(rel), p: rel, ...extra });
 
@@ -351,29 +351,29 @@ export function makeSampleArchive(outDir) {
     const tl = timeline('2026-09-01T02:00:00.000Z');
     const authors = [ID.budi, ID.siti, ID.account, ID.ahmad];
     for (let i = 1; i <= 1234; i++) {
-      let c = `Pesan nomor ${i} di #general`;
-      if (i === 1) c = 'Pesan nomor 1 di #general (pesan paling awal)';
-      if (i === 1234) c = 'Pesan nomor 1234 di #general (pesan paling baru)';
-      if (i % 97 === 0) c += ' dengan **catatan tebal**';
+      let c = `Message number ${i} in #general`;
+      if (i === 1) c = 'Message number 1 in #general (earliest message)';
+      if (i === 1234) c = 'Message number 1234 in #general (latest message)';
+      if (i % 97 === 0) c += ' with a **bold note**';
       tl.add({ a: authors[i % authors.length], c }, 53);
     }
     const target = tl.list[10];
     Object.assign(tl.list[1100], {
       ty: 19,
-      c: 'Membalas pesan lama dari halaman pertama.',
+      c: 'Replying to an old message on the first page.',
       ref: { id: target.id, ch: ID.chGeneral, a: target.a, c: target.c.slice(0, 200) },
     });
     // A reply to an id that was never archived (between two real ids on page 1): the viewer must say so after a
     // binary search, without loading every page.
     Object.assign(tl.list[1150], {
       ty: 19,
-      c: 'Membalas pesan yang tidak ikut terekspor.',
-      ref: { id: String(BigInt(tl.list[50].id) + 1n), ch: ID.chGeneral, a: ID.siti, c: 'pesan yang hilang' },
+      c: 'Replying to a message that was outside the export.',
+      ref: { id: String(BigInt(tl.list[50].id) + 1n), ch: ID.chGeneral, a: ID.siti, c: 'missing message' },
     });
     messages.set(ID.chGeneral, tl.list);
   }
 
-  // ---- #semua-varian: every message variant
+  // ---- #message-variants: every message variant
   const variant = {};
   {
     const tl = timeline('2026-11-10T07:00:00.000Z');
@@ -382,59 +382,59 @@ export function makeSampleArchive(outDir) {
       if (key) variant[key] = m.id;
       return m;
     };
-    v('first', { a: ID.siti, c: 'Selamat pagi semua! Channel ini berisi semua varian pesan.' }, 1);
-    v('group2', { a: ID.siti, c: 'Pesan kedua beruntun dari Siti (menyatu tanpa avatar).' }, 1);
-    v('group3', { a: ID.siti, c: 'Pesan ketiga beruntun dari Siti.' }, 2);
-    v('afterGap', { a: ID.siti, c: 'Pesan setelah jeda 10 menit: grup baru.' }, 10);
+    v('first', { a: ID.siti, c: 'Good morning! This channel contains every message variant.' }, 1);
+    v('group2', { a: ID.siti, c: 'Second consecutive message from Siti (grouped without an avatar).' }, 1);
+    v('group3', { a: ID.siti, c: 'Third consecutive message from Siti.' }, 2);
+    v('afterGap', { a: ID.siti, c: 'Message after a 10-minute gap, starting a new group.' }, 10);
     const md = v('markdown', {
       a: ID.budi,
       c: [
-        '# Judul H1',
-        '## Judul H2',
-        '### Judul H3',
-        '-# subteks kecil',
-        '**tebal** *miring* _miring juga_ __garis bawah__ ~~coret~~ ||spoiler rahasia|| `kode inline` ***tebal miring***',
-        '> kutipan satu baris',
-        '- item satu',
-        '- item dua',
-        '  - sub item',
-        '* item bintang',
-        '1. nomor satu',
-        '2. nomor dua',
-        'escape: \\*bukan miring\\* dan snake_case_name tetap biasa',
+        '# Heading H1',
+        '## Heading H2',
+        '### Heading H3',
+        '-# small subtext',
+        '**bold** *italic* _also italic_ __underline__ ~~strike~~ ||secret spoiler|| `inline code` ***bold italic***',
+        '> single line quote',
+        '- first item',
+        '- second item',
+        '  - nested item',
+        '* star item',
+        '1. first number',
+        '2. second number',
+        'escape: \\*plain text\\* and snake_case_name stays plain',
       ].join('\n'),
     });
-    v('code', { a: ID.budi, c: '```js\nconst x = 1 < 2 && "<b>bukan html</b>";\nconsole.log(x); // ' + 'baris panjang '.repeat(30) + '\n```' });
-    v('quoteAll', { a: ID.budi, c: '>>> Kutipan multi baris\nbaris kedua\nbaris ketiga **tebal**' });
+    v('code', { a: ID.budi, c: '```js\nconst x = 1 < 2 && "<b>plain HTML</b>";\nconsole.log(x); // ' + 'long line '.repeat(30) + '\n```' });
+    v('quoteAll', { a: ID.budi, c: '>>> Multiline quote\nsecond line\nthird line **bold**' });
     v('links', {
       a: ID.account,
       c:
-        'Lihat [situs kami](https://example.com/studio) atau https://example.org/path?q=1&x=2, tanpa preview <https://example.net/no-embed>.\n' +
+        'Visit [our site](https://example.com/studio) or https://example.org/path?q=1&x=2, no preview <https://example.net/no-embed>.\n' +
         `Jahat: [x](${XSS.js}) dan ${XSS.js} dan [y](  javascript:alert(1)) dan [z](JaVaScRiPt:window.__xss=1) dan [d](data:text/html,<script>window.__xss=1</script>)\n` +
         'URL panjang: https://example.com/' + 'a'.repeat(300),
     });
     v('mentions', {
       a: ID.budi,
-      c: `Halo <@${ID.siti}> dan <@!${ID.rina}>, cek <#${ID.chGeneral}> dan <#999999999999999999>, peran <@&${ID.role}>, @everyone @here, juga <@888888888888888888>.`,
+      c: `Hello <@${ID.siti}> and <@!${ID.rina}>, see <#${ID.chGeneral}> and <#999999999999999999>, role <@&${ID.role}>, @everyone @here, also <@888888888888888888>.`,
       mn: [ID.siti, ID.rina],
     });
-    v('emoji', { a: ID.siti, c: `Emoji kustom <:smelter:${ID.emojiSmelter}> dan animasi <a:dance:${ID.emojiDance}> tanpa gambar.`, emj: { [ID.emojiSmelter]: emojiSmelter } });
+    v('emoji', { a: ID.siti, c: `Custom emoji <:smelter:${ID.emojiSmelter}> and animated emoji <a:dance:${ID.emojiDance}> without an image.`, emj: { [ID.emojiSmelter]: emojiSmelter } });
     v('jumbo', { a: ID.siti, c: `<:smelter:${ID.emojiSmelter}><:party:${ID.emojiParty}> 🎉`, emj: { [ID.emojiSmelter]: emojiSmelter, [ID.emojiParty]: emojiParty } });
     v('timestamps', {
       a: ID.budi,
-      c: 'Rapat <t:1763712000:F> (<t:1763712000:R>), tanggal <t:1763712000:d>, jam <t:1763712000:t>, bawaan <t:1763712000>, panjang <t:1763712000:D>, detik <t:1763712000:T>, singkat <t:1763712000:f>.',
+      c: 'Meeting <t:1763712000:F> (<t:1763712000:R>), date <t:1763712000:d>, time <t:1763712000:t>, default <t:1763712000>, long date <t:1763712000:D>, seconds <t:1763712000:T>, short date and time <t:1763712000:f>.',
     });
     const longWord = 'x'.repeat(320);
-    let long = `Pesan 4.000 karakter. ${longWord} `;
+    let long = `4,000-character message. ${longWord} `;
     while (long.length < 4000) long += 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. ';
     v('long', { a: ID.ahmad, c: long.slice(0, 4000) });
     v('rtl', { a: ID.ahmad, c: 'مرحبا بالعالم، هذه رسالة عربية تُكتب من اليمين إلى اليسار. שלום עולם.' });
-    const zalgo = Array.from('Zalgo text datang')
+    const zalgo = Array.from('Here comes Zalgo text')
       .map((ch, i) => ch + Array.from({ length: 12 }, (_, k) => String.fromCharCode(0x300 + ((i * 7 + k * 5) % 0x6f))).join(''))
       .join('');
     v('zalgo', { a: ID.scripty, c: zalgo });
-    v('reply', { a: ID.siti, ty: 19, c: 'Setuju dengan markdown di atas!', ref: { id: md.id, ch: ID.chVarian, a: ID.budi, c: md.c.slice(0, 200) } });
-    v('replyMissing', { a: ID.budi, ty: 19, c: 'Membalas pesan yang sudah dihapus.', ref: { id: ID.missingMsg, ch: ID.chVarian, missing: true } });
+    v('reply', { a: ID.siti, ty: 19, c: 'I agree with the Markdown above!', ref: { id: md.id, ch: ID.chVariants, a: ID.budi, c: md.c.slice(0, 200) } });
+    v('replyMissing', { a: ID.budi, ty: 19, c: 'Replying to a deleted message.', ref: { id: ID.missingMsg, ch: ID.chVariants, missing: true } });
 
     // day 2
     v(
@@ -444,9 +444,9 @@ export function makeSampleArchive(outDir) {
         fw: [
           {
             ts: '2026-11-09T12:00:00.000Z',
-            c: 'Pengumuman yang diteruskan: **rilis** besok!',
-            at: [att(fwPhoto, 'foto-diteruskan.png', 'image/png', { w: 240, h: 160 })],
-            em: [{ ty: 'rich', ti: 'Embed di dalam forward', u: 'https://example.com/forward', de: 'Deskripsi embed forward', co: 3066993 }],
+            c: 'Forwarded announcement: **release** tomorrow!',
+            at: [att(fwPhoto, 'forwarded-photo.png', 'image/png', { w: 240, h: 160 })],
+            em: [{ ty: 'rich', ti: 'Forwarded embed', u: 'https://example.com/forward', de: 'Forwarded embed description', co: 3066993 }],
             ch: ID.chGeneral,
           },
         ],
@@ -455,22 +455,22 @@ export function makeSampleArchive(outDir) {
     );
     v('embeds', {
       a: ID.bot,
-      c: 'Ringkasan berita hari ini',
+      c: 'Today’s news summary',
       em: [
         {
           ty: 'rich',
-          ti: 'Judul embed kaya',
-          u: 'https://example.com/artikel',
-          de: 'Deskripsi dengan **tebal** dan [tautan](https://example.org/tautan).',
+          ti: 'Rich embed title',
+          u: 'https://example.com/article',
+          de: 'Description with **bold text** and a [link](https://example.org/link).',
           co: 5793266,
-          au: { n: 'Penulis Embed', u: 'https://example.com/penulis' },
+          au: { n: 'Penulis Embed', u: 'https://example.com/author' },
           fi: [
-            { n: 'Harga', v: 'Rp 10.000', il: true },
+            { n: 'Price', v: 'IDR 10,000', il: true },
             { n: 'Stok', v: '12', il: true },
             { n: 'Lokasi', v: 'Jakarta', il: true },
-            { n: 'Catatan panjang', v: 'Field tidak inline dengan *markdown*.', il: false },
+            { n: 'Long note', v: 'Non-inline field with *Markdown*.', il: false },
           ],
-          im: { p: embedImg, u: 'https://cdn.example.com/gambar-besar.png' },
+          im: { p: embedImg, u: 'https://cdn.example.com/large-image.png' },
           th: { p: null, u: 'https://cdn.example.com/thumbnail-remote.png' },
           fo: { t: 'Footer embed' },
           pr: { n: 'Example News' },
@@ -478,7 +478,7 @@ export function makeSampleArchive(outDir) {
         },
         {
           ty: 'video',
-          ti: 'Video keren',
+          ti: 'Great video',
           u: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
           co: 16711680,
           th: { u: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg' },
@@ -494,7 +494,7 @@ export function makeSampleArchive(outDir) {
           ty: 'rich',
           ti: XSS.script,
           u: XSS.js,
-          de: `${XSS.img} ${XSS.svg} [klik](${XSS.js})`,
+          de: `${XSS.img} ${XSS.svg} [click](${XSS.js})`,
           co: 16711680,
           au: { n: XSS.svg, u: XSS.js },
           fi: [{ n: XSS.script, v: XSS.img, il: true }],
@@ -505,35 +505,35 @@ export function makeSampleArchive(outDir) {
         },
       ],
     });
-    v('embedImage', { a: ID.budi, c: 'https://example.com/gambar.png', em: [{ ty: 'image', u: 'https://example.com/gambar.png', th: { p: embedImg, u: 'https://example.com/gambar.png' } }] });
+    v('embedImage', { a: ID.budi, c: 'https://example.com/image.png', em: [{ ty: 'image', u: 'https://example.com/image.png', th: { p: embedImg, u: 'https://example.com/image.png' } }] });
     v('images', {
       a: ID.siti,
-      c: 'Lampiran gambar:',
-      at: [att(photo, 'foto-kantor.png', 'image/png', { w: 640, h: 360 }), att(gif, 'animasi.gif', 'image/gif', { w: 48, h: 48 }), att(svg, 'logo.svg', 'image/svg+xml')],
+      c: 'Image attachments:',
+      at: [att(photo, 'office-photo.png', 'image/png', { w: 640, h: 360 }), att(gif, 'animation.gif', 'image/gif', { w: 48, h: 48 }), att(svg, 'logo.svg', 'image/svg+xml')],
     });
-    v('media', { a: ID.siti, c: 'Video dan audio:', at: [att(webm, 'klip.webm', 'video/webm', { w: 32, h: 24 }), att(wav, 'suara.wav', 'audio/wav')] });
+    v('media', { a: ID.siti, c: 'Video and audio:', at: [att(webm, 'clip.webm', 'video/webm', { w: 32, h: 24 }), att(wav, 'audio.wav', 'audio/wav')] });
     v('files', {
       a: ID.budi,
-      c: 'Dokumen:',
-      at: [att(pdf, 'laporan.pdf', 'application/pdf'), att(txtFile, 'catatan.txt', 'text/plain'), att(htmlFile, 'halaman.html', 'text/html'), att(xssNamedImg, `${XSS.img}.png`, 'image/png', { w: 64, h: 64 })],
+      c: 'Documents:',
+      at: [att(pdf, 'report.pdf', 'application/pdf'), att(txtFile, 'notes.txt', 'text/plain'), att(htmlFile, 'page.html', 'text/html'), att(xssNamedImg, `${XSS.img}.png`, 'image/png', { w: 64, h: 64 })],
     });
     v('skipped', {
       a: ID.budi,
-      c: 'File yang tidak diunduh:',
+      c: 'Files that were not downloaded:',
       at: [
-        { n: 'rekaman-besar.mp4', ct: 'video/mp4', sz: 734003200, p: null, sk: 'too_large' },
-        { n: 'gagal.zip', ct: 'application/zip', sz: 1200, p: null, sk: 'failed' },
-        { n: 'dimatikan.png', ct: 'image/png', sz: 5000, p: null, sk: 'disabled' },
-        { n: 'diblokir.exe', ct: 'application/octet-stream', sz: 999, p: null, sk: 'blocked' },
-        { n: 'tanpa-alasan.bin', ct: 'application/octet-stream', sz: 10, p: null },
+        { n: 'large-recording.mp4', ct: 'video/mp4', sz: 734003200, p: null, sk: 'too_large' },
+        { n: 'failed.zip', ct: 'application/zip', sz: 1200, p: null, sk: 'failed' },
+        { n: 'disabled.png', ct: 'image/png', sz: 5000, p: null, sk: 'disabled' },
+        { n: 'blocked.exe', ct: 'application/octet-stream', sz: 999, p: null, sk: 'blocked' },
+        { n: 'unavailable.bin', ct: 'application/octet-stream', sz: 10, p: null },
       ],
     });
-    v('spoilerAtt', { a: ID.siti, c: 'Awas spoiler!', at: [att(spoilerImg, 'SPOILER_rahasia.png', 'image/png', { w: 320, h: 200, sp: true })] });
-    v('sticker', { a: ID.siti, st: [{ n: 'Stiker Keren', p: sticker }] });
-    v('stickerXss', { a: ID.budi, st: [{ n: `${XSS.svg} stiker`, p: null }] });
+    v('spoilerAtt', { a: ID.siti, c: 'Spoiler ahead!', at: [att(spoilerImg, 'SPOILER_secret.png', 'image/png', { w: 320, h: 200, sp: true })] });
+    v('sticker', { a: ID.siti, st: [{ n: 'Cool Sticker', p: sticker }] });
+    v('stickerXss', { a: ID.budi, st: [{ n: `${XSS.svg} sticker`, p: null }] });
     v('reactions', {
       a: ID.budi,
-      c: 'Rilis demo sudah naik!',
+      c: 'The demo is out!',
       re: [
         { e: '👍', id: null, n: '👍', p: null, c: 3, me: true },
         { e: null, id: ID.emojiSmelter, n: 'smelter', p: emojiSmelter, c: 2, me: false },
@@ -541,96 +541,96 @@ export function makeSampleArchive(outDir) {
         { e: '🔥', id: null, n: '🔥', p: null, c: 12 },
       ],
     });
-    v('poll', { a: ID.budi, poll: { q: `Pilih engine ${XSS.script}`, ans: [{ t: 'Godot', c: 4 }, { t: 'Unity', c: 2 }, { t: XSS.img, c: 0 }], exp: '2026-11-12T08:00:00.000Z' } });
-    v('pinned', { a: ID.siti, c: 'Pesan yang disematkan: jadwal rapat Senin jam 10.', pin: true });
-    const edited = v('edited', { a: ID.budi, c: 'Pesan ini sudah diedit.' });
+    v('poll', { a: ID.budi, poll: { q: `Choose an engine ${XSS.script}`, ans: [{ t: 'Godot', c: 4 }, { t: 'Unity', c: 2 }, { t: XSS.img, c: 0 }], exp: '2026-11-12T08:00:00.000Z' } });
+    v('pinned', { a: ID.siti, c: 'Pinned message: meeting on Monday at 10.', pin: true });
+    const edited = v('edited', { a: ID.budi, c: 'This message was edited.' });
     edited.ed = iso(Date.parse(edited.ts) + 5 * MIN);
-    v('deleted', { a: ID.siti, c: 'Pesan ini dihapus di Discord tapi tersimpan di arsip.', del: true });
+    v('deleted', { a: ID.siti, c: 'Discord deleted this message after the archive captured it.', del: true });
 
     // day 3: system lines (already worded by the builder) and more
     const SYS = [
-      [1, 'Solo Tester menambahkan Rina ke grup.'],
-      [2, 'Solo Tester mengeluarkan Rina dari grup.'],
-      [3, 'Budi Santoso memulai panggilan yang berlangsung 5 menit.'],
-      [4, 'Budi Santoso mengubah nama channel menjadi: semua-varian'],
-      [5, 'Budi Santoso mengubah ikon grup.'],
-      [6, 'Siti menyematkan sebuah pesan ke channel ini.'],
-      [7, `${XSS_USER_NAME} bergabung ke server.`],
-      [8, 'Budi Santoso baru saja nge-boost server!'],
-      [9, 'Budi Santoso nge-boost server! Studio Smelter mencapai Level 1!'],
-      [10, 'Siti nge-boost server! Studio Smelter mencapai Level 2!'],
-      [11, 'Rina nge-boost server! Studio Smelter mencapai Level 3!'],
-      [12, 'Budi Santoso menambahkan Pengumuman Resmi ke channel ini.'],
-      [18, 'Siti memulai thread: Thread panjang.'],
-      [21, 'Pesan pembuka thread.'],
-      [22, 'Undang teman ke server untuk mulai ngobrol!'],
-      [24, 'AutoMod memblokir sebuah pesan dari Budi Santoso.'],
-      [25, 'Rina berlangganan sebagai anggota Gold.'],
-      [27, 'Budi Santoso memulai Stage: Ngobrol santai'],
-      [28, 'Budi Santoso mengakhiri Stage: Ngobrol santai'],
-      [29, 'Siti sekarang menjadi pembicara di Stage.'],
-      [31, 'Budi Santoso mengubah topik Stage: Rilis demo'],
-      [36, 'Mode aktivitas mencurigakan diaktifkan.'],
-      [44, 'Rina membeli sebuah item.'],
-      [46, 'Polling "Pilih engine" sudah berakhir. Pemenangnya: Godot.'],
+      [1, 'Solo Tester added Rina to the group.'],
+      [2, 'Solo Tester removed Rina from the group.'],
+      [3, 'Budi Santoso started a call that lasted 5 minutes.'],
+      [4, 'Budi Santoso renamed the channel to message-variants'],
+      [5, 'Budi Santoso changed the group icon.'],
+      [6, 'Siti pinned a message in this channel.'],
+      [7, `${XSS_USER_NAME} joined the server.`],
+      [8, 'Budi Santoso just boosted the server!'],
+      [9, 'Budi Santoso boosted the server! Studio Smelter reached Level 1!'],
+      [10, 'Siti boosted the server! Studio Smelter reached Level 2!'],
+      [11, 'Rina boosted the server! Studio Smelter reached Level 3!'],
+      [12, 'Budi Santoso added Official Announcements to this channel.'],
+      [18, 'Siti started a thread: Long thread.'],
+      [21, 'Thread starter message.'],
+      [22, 'Invite friends to the server to start chatting!'],
+      [24, 'AutoMod blocked a message from Budi Santoso.'],
+      [25, 'Rina subscribed as a Gold member.'],
+      [27, 'Budi Santoso started a Stage: Casual chat'],
+      [28, 'Budi Santoso ended a Stage: Casual chat'],
+      [29, 'Siti is now speaking on the Stage.'],
+      [31, 'Budi Santoso changed the Stage topic: Demo release'],
+      [36, 'Suspicious activity mode was enabled.'],
+      [44, 'Rina bought an item.'],
+      [46, 'The "Choose an engine" poll ended. The winner was Godot.'],
     ];
     SYS.forEach(([ty, sys], i) => {
       const fields = { a: ID.budi, ty, sys };
-      if (ty === 18) fields.th = { id: ID.thLong, n: 'Thread panjang', c: 620 };
+      if (ty === 18) fields.th = { id: ID.thLong, n: 'Long thread', c: 620 };
       v(`sys${ty}`, fields, i === 0 ? 20 * 60 : 2);
     });
-    v('threadStarter', { a: ID.siti, c: 'Ayo lanjut diskusi di thread.', th: { id: ID.thLong, n: 'Thread panjang', c: 620 } });
-    v('ghostNamed', { a: ID.ghostWithName, an: 'Pengguna Terhapus', c: 'Pesan dari akun yang sudah dihapus.' });
-    v('ghostUnnamed', { a: ID.ghostNoName, c: 'Pesan tanpa nama penulis.' });
-    v('botPlain', { a: ID.bot, c: 'Saya bot. Halo!' });
+    v('threadStarter', { a: ID.siti, c: 'Let’s continue the discussion in the thread.', th: { id: ID.thLong, n: 'Long thread', c: 620 } });
+    v('ghostNamed', { a: ID.ghostWithName, an: 'Deleted User', c: 'Message from a deleted account.' });
+    v('ghostUnnamed', { a: ID.ghostNoName, c: 'Message with no author name.' });
+    v('botPlain', { a: ID.bot, c: 'Hello! I’m a bot.' });
     v('xssScript', { a: ID.scripty, c: XSS.script });
     v('xssImg', { a: ID.xssUser, c: XSS.img });
     v('xssSvg', { a: ID.xssUser, c: XSS.svg });
     v('xssJs', { a: ID.scripty, c: XSS.js });
     v('xssMixed', { a: ID.scripty, c: `**${XSS.script}** _${XSS.img}_ \`${XSS.svg}\` ||${XSS.img}|| [${XSS.script}](https://example.com/aman) > ${XSS.js}` });
-    v('separators', { a: ID.budi, c: 'Baris dengan pemisah\u2028unicode dan\u2029paragraf.' });
-    v('mentionMe', { a: ID.budi, c: `Hai <@${ID.account}>, tolong cek ya.`, mn: [ID.account] });
+    v('separators', { a: ID.budi, c: 'Lines with \u2028Unicode and \u2029paragraph separators.' });
+    v('mentionMe', { a: ID.budi, c: `Hi <@${ID.account}>, please check this.`, mn: [ID.account] });
     // Link spoofing: a right-to-left override in front of a URL, a URL-looking masked label, a look-alike host, a
     // masked link whose URL grows past 4,096 chars once normalised, and a channel mention inside a link label.
     const RLO = String.fromCharCode(0x202e);
     const CYR_A = String.fromCharCode(0x430);
-    v('bidiLink', { a: ID.scripty, c: `Cek ${RLO}https://evil.example/moc.knab.www//:sptth ini` });
-    v('fakeLabel', { a: ID.scripty, c: '[https://www.paypal.com/signin](https://evil.example/login) silakan masuk' });
-    v('punycode', { a: ID.scripty, c: `Login di https://${CYR_A}pple.com/login sekarang` });
-    v('longMasked', { a: ID.scripty, c: `sebelum [teks tetap terlihat](https://a.example/${'é'.repeat(1400)}) sesudah` });
-    v('mentionInLink', { a: ID.budi, c: `[buka <#${ID.chGeneral}> sekarang](https://example.com/x)` });
+    v('bidiLink', { a: ID.scripty, c: `Check ${RLO}https://evil.example/moc.knab.www//:sptth` });
+    v('fakeLabel', { a: ID.scripty, c: '[https://www.paypal.com/signin](https://evil.example/login) please sign in' });
+    v('punycode', { a: ID.scripty, c: `Sign in at https://${CYR_A}pple.com/login now` });
+    v('longMasked', { a: ID.scripty, c: `before [text stays visible](https://a.example/${'é'.repeat(1400)}) after` });
+    v('mentionInLink', { a: ID.budi, c: `[open <#${ID.chGeneral}> now](https://example.com/x)` });
     // Replies whose original is not in the archive: another (unarchived) channel, and an id that does not exist.
-    v('replyElsewhere', { a: ID.budi, ty: 19, c: 'Balasan ke channel lain.', ref: { id: '499999999999999990', ch: '499999999999999991', a: ID.siti, c: 'Pesan di channel lain' } });
+    v('replyElsewhere', { a: ID.budi, ty: 19, c: 'Reply to another channel.', ref: { id: '499999999999999990', ch: '499999999999999991', a: ID.siti, c: 'Message in another channel' } });
     // A raster image that claims to be 30,000 x 30,000 pixels is not decoded inline.
-    v('hugeImage', { a: ID.siti, c: 'Gambar raksasa:', at: [att(xssNamedImg, 'raksasa.png', 'image/png', { w: 30000, h: 30000 })] });
-    v('last', { a: ID.account, c: 'Pesan terakhir di channel varian.' });
-    messages.set(ID.chVarian, tl.list);
+    v('hugeImage', { a: ID.siti, c: 'Very large image:', at: [att(xssNamedImg, 'large.png', 'image/png', { w: 30000, h: 30000 })] });
+    v('last', { a: ID.account, c: 'Last message in the variants channel.' });
+    messages.set(ID.chVariants, tl.list);
   }
 
-  // ---- #diskusi + its threads
+  // ---- #discussion + its threads
   let tokenMessageId = '';
   {
     const tl = timeline('2026-10-01T03:00:00.000Z');
-    for (let i = 1; i <= 40; i++) tl.add({ a: i % 2 ? ID.budi : ID.siti, c: `Diskusi umum ke-${i}` }, 37);
-    tl.list[5].th = { id: ID.thOld, n: 'Thread lama', c: 5 };
-    messages.set(ID.chDiskusi, tl.list);
+    for (let i = 1; i <= 40; i++) tl.add({ a: i % 2 ? ID.budi : ID.siti, c: `General discussion #${i}` }, 37);
+    tl.list[5].th = { id: ID.thOld, n: 'Old thread', c: 5 };
+    messages.set(ID.chDiscussion, tl.list);
 
     const long = timeline('2026-10-05T01:00:00.000Z');
     for (let i = 1; i <= 620; i++) {
-      const m = long.add({ a: i % 3 ? ID.siti : ID.budi, c: `Balasan thread ke-${i}` }, 4);
+      const m = long.add({ a: i % 3 ? ID.siti : ID.budi, c: `Thread reply #${i}` }, 4);
       if (i === 37) {
-        m.c = `Catatan penting: kode ${SEARCH_TOKEN} dipakai untuk build rahasia.`;
+        m.c = `Important note: the code ${SEARCH_TOKEN} is used for the private build.`;
         tokenMessageId = m.id;
       }
     }
     messages.set(ID.thLong, long.list);
 
     const old = timeline('2026-08-01T10:00:00.000Z');
-    for (let i = 1; i <= 5; i++) old.add({ a: ID.budi, c: `Thread lama pesan ${i}` }, 30);
+    for (let i = 1; i <= 5; i++) old.add({ a: ID.budi, c: `Old thread message ${i}` }, 30);
     messages.set(ID.thOld, old.list);
 
     const x = timeline('2026-10-20T10:00:00.000Z');
-    x.add({ a: ID.xssUser, c: `Thread dengan nama berbahaya ${XSS.svg}` });
+    x.add({ a: ID.xssUser, c: `Thread with an unsafe name ${XSS.svg}` });
     x.add({ a: ID.scripty, c: XSS.script });
     x.add({ a: ID.xssUser, c: XSS.img });
     messages.set(ID.thXss, x.list);
@@ -639,32 +639,32 @@ export function makeSampleArchive(outDir) {
   // ---- other guild A channels
   {
     const rules = timeline('2026-06-01T00:00:00.000Z');
-    rules.add({ a: ID.budi, c: '1. Sopan\n2. Tidak spam\n3. Baca #pengumuman' });
-    rules.add({ a: ID.budi, c: 'Pelanggaran akan dikenai **peringatan**.' });
-    rules.add({ a: ID.bot, c: 'Aturan diperbarui.', ed: '2026-06-02T00:00:00.000Z' });
+    rules.add({ a: ID.budi, c: '1. Be respectful\n2. Avoid spam\n3. Read #announcements' });
+    rules.add({ a: ID.budi, c: 'Rule violations receive a **warning**.' });
+    rules.add({ a: ID.bot, c: 'Rules updated.', ed: '2026-06-02T00:00:00.000Z' });
     messages.set(ID.chRules, rules.list);
 
     const ann = timeline('2026-07-01T00:00:00.000Z');
-    for (let i = 1; i <= 8; i++) ann.add({ a: ID.budi, c: `Pengumuman resmi #${i}` }, 24 * 60);
-    ann.list[7].th = { id: ID.thAnnounce, n: 'Diskusi rilis 1.0', c: 2 };
+    for (let i = 1; i <= 8; i++) ann.add({ a: ID.budi, c: `Official announcement #${i}` }, 24 * 60);
+    ann.list[7].th = { id: ID.thAnnounce, n: 'Release 1.0 discussion', c: 2 };
     messages.set(ID.chAnnounce, ann.list);
     const annT = timeline('2026-07-09T00:00:00.000Z');
-    annT.add({ a: ID.siti, c: 'Mantap, rilis 1.0!' });
-    annT.add({ a: ID.budi, c: 'Terima kasih semua.' });
+    annT.add({ a: ID.siti, c: 'Mantap, release 1.0!' });
+    annT.add({ a: ID.budi, c: 'Thanks, everyone.' });
     messages.set(ID.thAnnounce, annT.list);
 
     const xssCh = timeline('2026-07-05T00:00:00.000Z');
-    xssCh.add({ a: ID.scripty, c: 'Channel dengan nama berbahaya.' });
+    xssCh.add({ a: ID.scripty, c: 'Channel with an unsafe name.' });
     xssCh.add({ a: ID.scripty, c: XSS.svg });
     messages.set(ID.chXss, xssCh.list);
 
     const voice = timeline('2026-11-01T12:00:00.000Z');
-    for (let i = 1; i <= 6; i++) voice.add({ a: i % 2 ? ID.budi : ID.rina, c: `Chat di ruang suara ${i}` }, 1);
+    for (let i = 1; i <= 6; i++) voice.add({ a: i % 2 ? ID.budi : ID.rina, c: `Voice channel chat ${i}` }, 1);
     messages.set(ID.chVoice, voice.list);
 
     const gal = timeline('2026-10-10T09:00:00.000Z');
-    gal.add({ a: ID.siti, c: 'Karya terbaru tim art.', at: [att(galleryImg, 'karya.png', 'image/png', { w: 480, h: 270 })] });
-    gal.add({ a: ID.budi, c: 'Keren!' });
+    gal.add({ a: ID.siti, c: 'The art team’s latest work.', at: [att(galleryImg, 'artwork.png', 'image/png', { w: 480, h: 270 })] });
+    gal.add({ a: ID.budi, c: 'Great work!' });
     messages.set(ID.thMediaPost, gal.list);
   }
 
@@ -675,13 +675,13 @@ export function makeSampleArchive(outDir) {
     const tl = timeline(`2026-09-${String(i + 1).padStart(2, '0')}T08:00:00.000Z`);
     const n = 1 + (i % 4);
     for (let k = 1; k <= n; k++) {
-      tl.add(k === 1 ? { a: ID.budi, c: `**Lowongan ${i}**: dicari programmer game, kontrak ${i} minggu.` } : { a: k % 2 ? ID.siti : ID.rina, c: `Saya tertarik dengan lowongan ${i} (balasan ${k}).` }, 45);
+      tl.add(k === 1 ? { a: ID.budi, c: `**Job opening ${i}**: seeking a game programmer on a ${i}-week contract.` } : { a: k % 2 ? ID.siti : ID.rina, c: `I am interested in job opening ${i} (reply ${k}).` }, 45);
     }
     messages.set(id, tl.list);
     forumPosts.push({
       id,
       type: 11,
-      name: i === 5 ? `${XSS.svg} lowongan` : `Lowongan #${i}: ${['Programmer Unity', 'Artist 2D', 'Godot dev', 'QA tester'][i % 4]}`,
+      name: i === 5 ? `${XSS.svg} job-openings` : `Job opening #${i}: ${['Programmer Unity', 'Artist 2D', 'Godot dev', 'QA tester'][i % 4]}`,
       archived: i >= 9,
       tags: i % 3 === 0 ? ['Paid', 'Remote'] : i % 2 ? ['Paid'] : ['Unpaid'],
     });
@@ -690,10 +690,10 @@ export function makeSampleArchive(outDir) {
   // ---- guild B (lost)
   {
     const talk = timeline('2025-12-01T10:00:00.000Z');
-    for (let i = 1; i <= 10; i++) talk.add({ a: i % 2 ? ID.rina : ID.account, c: `Obrolan lama ${i}` }, 90);
+    for (let i = 1; i <= 10; i++) talk.add({ a: i % 2 ? ID.rina : ID.account, c: `Old chat ${i}` }, 90);
     messages.set(ID.chOldTalk, talk.list);
     const x = timeline('2025-12-05T10:00:00.000Z');
-    x.add({ a: ID.scripty, c: 'Channel lama bernama berbahaya.' });
+    x.add({ a: ID.scripty, c: 'Old channel with an unsafe name.' });
     x.add({ a: ID.xssUser, c: XSS.img });
     messages.set(ID.chOldXss, x.list);
   }
@@ -701,22 +701,22 @@ export function makeSampleArchive(outDir) {
   // ---- DMs
   {
     const budi = timeline('2026-11-15T01:00:00.000Z');
-    for (let i = 1; i <= 30; i++) budi.add({ a: i % 2 ? ID.budi : ID.account, c: `DM dengan Budi, pesan ${i}` }, 120);
+    for (let i = 1; i <= 30; i++) budi.add({ a: i % 2 ? ID.budi : ID.account, c: `DM with Budi, message ${i}` }, 120);
     budi.list[12].at = [att(dmPhoto, 'screenshot.png', 'image/png', { w: 300, h: 300 })];
     Object.assign(budi.list[20], { ty: 19, ref: { id: budi.list[18].id, ch: ID.dmBudi, a: budi.list[18].a, c: budi.list[18].c } });
     messages.set(ID.dmBudi, budi.list);
 
     const x = timeline('2026-10-01T10:00:00.000Z');
-    x.add({ a: ID.xssUser, c: `Halo dari ${XSS_USER_NAME}` });
+    x.add({ a: ID.xssUser, c: `Hello from ${XSS_USER_NAME}` });
     x.add({ a: ID.xssUser, c: XSS.script });
-    x.add({ a: ID.account, c: 'Siapa ini?' });
+    x.add({ a: ID.account, c: 'Who is this?' });
     messages.set(ID.dmXss, x.list);
 
     const g = timeline('2026-11-08T10:00:00.000Z');
-    g.add({ a: ID.account, ty: 1, sys: 'Solo Tester menambahkan Rina ke grup.' });
-    for (let i = 1; i <= 8; i++) g.add({ a: [ID.account, ID.budi, ID.siti, ID.rina][i % 4], c: `Grup proyek pesan ${i}` }, 30);
-    g.add({ a: ID.budi, ty: 3, sys: 'Budi Santoso memulai panggilan yang berlangsung 12 menit.' });
-    g.add({ a: ID.account, ty: 2, sys: 'Solo Tester mengeluarkan Rina dari grup.' });
+    g.add({ a: ID.account, ty: 1, sys: 'Solo Tester added Rina to the group.' });
+    for (let i = 1; i <= 8; i++) g.add({ a: [ID.account, ID.budi, ID.siti, ID.rina][i % 4], c: `Project group message ${i}` }, 30);
+    g.add({ a: ID.budi, ty: 3, sys: 'Budi Santoso started a call that lasted 12 minutes.' });
+    g.add({ a: ID.account, ty: 2, sys: 'Solo Tester removed Rina from the group.' });
     messages.set(ID.gdm, g.list);
   }
 
@@ -742,43 +742,43 @@ export function makeSampleArchive(outDir) {
     lost: false,
     categories: [
       { id: ID.catInfo, name: 'Info', position: 0 },
-      { id: ID.catUmum, name: 'Umum', position: 1 },
-      { id: ID.catForum, name: 'Forum & Galeri', position: 2 },
-      { id: ID.catSuara, name: `Suara ${XSS.img}`, position: 3 },
+      { id: ID.catGeneral, name: 'General', position: 1 },
+      { id: ID.catForum, name: 'Forum & Gallery', position: 2 },
+      { id: ID.catVoice, name: `Voice ${XSS.img}`, position: 3 },
     ],
     channels: [
-      chan(ID.chRules, 0, 'aturan', null, 0, { topic: 'Baca dulu **aturan** server ini.' }),
-      chan(ID.chAnnounce, 5, 'pengumuman', ID.catInfo, 0, { threads: [thread(ID.thAnnounce, 10, 'Diskusi rilis 1.0')] }),
-      chan(ID.chXss, 0, XSS.script, ID.catInfo, 1, { topic: `${XSS.img} topik berbahaya` }),
-      chan(ID.chGeneral, 0, 'general', ID.catUmum, 0, { topic: 'Obrolan umum tim. Lihat juga <#430000000000000005>.' }),
-      chan(ID.chDiskusi, 0, 'diskusi', ID.catUmum, 1, {
+      chan(ID.chRules, 0, 'rules', null, 0, { topic: 'Read this server’s **rules** first.' }),
+      chan(ID.chAnnounce, 5, 'announcements', ID.catInfo, 0, { threads: [thread(ID.thAnnounce, 10, 'Release 1.0 discussion')] }),
+      chan(ID.chXss, 0, XSS.script, ID.catInfo, 1, { topic: `${XSS.img} unsafe topic` }),
+      chan(ID.chGeneral, 0, 'general', ID.catGeneral, 0, { topic: 'General team chat. See also <#430000000000000005>.' }),
+      chan(ID.chDiscussion, 0, 'discussion', ID.catGeneral, 1, {
         threads: [
-          thread(ID.thLong, 11, 'Thread panjang'),
-          thread(ID.thOld, 11, 'Thread lama', { archived: true }),
+          thread(ID.thLong, 11, 'Long thread'),
+          thread(ID.thOld, 11, 'Old thread', { archived: true }),
           thread(ID.thXss, 12, XSS.img),
         ],
       }),
-      chan(ID.chVarian, 0, 'semua-varian', ID.catUmum, 2, { topic: 'Semua varian pesan untuk menguji viewer.' }),
-      chan(ID.chNoAccess, 0, 'rahasia-admin', ID.catUmum, 3, { status: 'no_access' }),
-      chan(ID.chEmpty, 0, 'kosong', ID.catUmum, 4, { status: 'empty' }),
-      chan(ID.chError, 0, 'rusak', ID.catUmum, 5, { status: 'error' }),
-      chan(ID.chSkipped, 0, 'dilewati', ID.catUmum, 6, { status: 'skipped', nsfw: true }),
-      chan(ID.chForum, 15, 'lowongan', ID.catForum, 0, {
-        topic: 'Posting lowongan kerja di sini.',
+      chan(ID.chVariants, 0, 'message-variants', ID.catGeneral, 2, { topic: 'Every message variant for testing the viewer.' }),
+      chan(ID.chNoAccess, 0, 'admin-only', ID.catGeneral, 3, { status: 'no_access' }),
+      chan(ID.chEmpty, 0, 'empty', ID.catGeneral, 4, { status: 'empty' }),
+      chan(ID.chError, 0, 'failed', ID.catGeneral, 5, { status: 'error' }),
+      chan(ID.chSkipped, 0, 'skipped', ID.catGeneral, 6, { status: 'skipped', nsfw: true }),
+      chan(ID.chForum, 15, 'job-openings', ID.catForum, 0, {
+        topic: 'Post job openings here.',
         threads: forumPosts.map((p) => thread(p.id, p.type, p.name, { archived: p.archived, tags: p.tags })),
       }),
-      chan(ID.chMedia, 16, 'galeri', ID.catForum, 1, { threads: [thread(ID.thMediaPost, 11, 'Karya terbaru', { tags: ['Art'] })] }),
-      chan(ID.chVoice, 2, 'Ruang Suara', ID.catSuara, 0),
-      chan(ID.chStage, 13, 'Panggung', ID.catSuara, 1, { status: 'empty' }),
+      chan(ID.chMedia, 16, 'gallery', ID.catForum, 1, { threads: [thread(ID.thMediaPost, 11, 'Latest work', { tags: ['Art'] })] }),
+      chan(ID.chVoice, 2, 'Voice Room', ID.catVoice, 0),
+      chan(ID.chStage, 13, 'Stage', ID.catVoice, 1, { status: 'empty' }),
     ],
   };
   const guildB = {
     id: ID.guildB,
-    name: `Server Lama ${XSS.svg}`,
+    name: `Former Server ${XSS.svg}`,
     icon: null,
     lost: true,
-    categories: [{ id: ID.catOld, name: 'Arsip', position: 0 }],
-    channels: [chan(ID.chOldTalk, 0, 'obrolan', ID.catOld, 0), chan(ID.chOldXss, 0, XSS.img, ID.catOld, 1)],
+    categories: [{ id: ID.catOld, name: 'Archive', position: 0 }],
+    channels: [chan(ID.chOldTalk, 0, 'chat', ID.catOld, 0), chan(ID.chOldXss, 0, XSS.img, ID.catOld, 1)],
   };
   const dm = (id, type, name, recipients) => ({ id, type, name, icon: null, recipients, ...stat(id) });
   // Deliberately NOT in activity order: the viewer sorts DMs newest first itself.
@@ -875,14 +875,14 @@ export function makeSampleArchive(outDir) {
   write(
     'README.txt',
     [
-      'Arsip Discord (contoh) dari Discord Solo, format discord-solo-archive/1',
+      'Sample archive from Discord Solo, format discord-solo-archive/1',
       '',
-      'Cara membuka: ekstrak seluruh ZIP ke sebuah folder, lalu buka index.html dengan browser (klik dua kali).',
-      'Tidak butuh internet dan tidak butuh server. Semua data ada di folder ini:',
-      '  index.html, assets/   viewer offline',
-      '  data/                 data untuk viewer (manifest, pengguna, pesan per 500)',
-      '  json/                 data mentah untuk program lain (satu pesan Discord per baris)',
-      '  media/                file yang diunduh (lampiran, gambar embed, avatar, ikon, emoji, stiker)',
+      'Extract the entire ZIP into a folder, then open index.html in a browser.',
+      'All archive files are available offline in this folder:',
+      '  index.html, assets/   offline viewer',
+      '  data/                 viewer data (manifest, users, and batches of 500 messages)',
+      '  json/                 raw data for other programs (one Discord message per line)',
+      '  media/                downloaded files (attachments, embedded images, avatars, icons, emoji, stickers)',
       '',
       'Sample archive written by scripts/make-sample-archive.mjs (synthetic data, for testing the viewer).',
       'Open index.html from disk; no network and no server are needed.',

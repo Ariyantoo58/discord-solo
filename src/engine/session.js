@@ -3,7 +3,7 @@
 // for the UI; refuses a session that belongs to another Discord user than the one this install holds.
 // B3 (2026-11-24): while the owner wants monitoring (desired = running), a listener that gave up (the tap's breaker
 // parked it: phase failed) or a start that failed is retried with a backoff (30 s doubling to 15 min, reset after a
-// stable connection), instead of staying "Gagal" for good. Network outages are handled inside the tap ("offline").
+// stable connection), instead of staying "Failed" for good. Network outages are handled inside the tap ("offline").
 import { EventEmitter } from "node:events";
 import config from "../config.js";
 import log from "../log.js";
@@ -21,7 +21,7 @@ export class DiscordSession extends EventEmitter {
   /**
    * @param {object} deps
    * @param {() => Promise<{discordUserId: string|null}>} deps.getAccount
-   * @param {(user: object) => Promise<void>} deps.saveIdentity  first login / login ulang of the same user
+   * @param {(user: object) => Promise<void>} deps.saveIdentity  first login / sign-in again of the same user
    */
   constructor({ getAccount, saveIdentity, browserOptions = {}, tapTimings = {}, pacing, retry = {}, loginWatch = {} } = {}) {
     super();
@@ -148,7 +148,7 @@ export class DiscordSession extends EventEmitter {
     return this._starting;
   }
 
-  /** The owner's "Coba sekarang": an offline listener checks the network now, a parked / failed one restarts now. */
+  /** The owner's "Retry now": an offline listener checks the network now, a parked / failed one restarts now. */
   async retryNow() {
     if (this.desired !== "running") return this.startRealtime({ reason: "owner" });
     if (this.tap?.phase === "offline") {

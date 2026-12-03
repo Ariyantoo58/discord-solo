@@ -93,11 +93,11 @@ describe("review HIGH 2: a channel found after READY is measured from before the
     await h.connect();
     expect((await h.http("/watch", { method: "PUT", body: { items: [{ channelId: ids.forum, leads: true }] } })).status).toBe(200);
     // away: a new post in the watched forum (Solo is not told; the account is not in it, so READY does not list it)
-    const post = fake.control.thread({ parentId: ids.forum, name: "Butuh developer Unity", content: "Hiring: a Unity developer for a 2D mobile game, paid $900", silent: true });
+    const post = fake.control.thread({ parentId: ids.forum, name: "Unity developer needed", content: "Hiring: a Unity developer for a 2D mobile game, paid $900", silent: true });
     // the catch-up is held (as after a long outage at the read cap) while the next session starts
     h.app.catchup.stats.pausedUntil = Date.now() + 3_600_000;
     await h.connect();
-    const reply = fake.world.createMessage({ channelId: post.thread.id, content: "tertarik, cek DM ya" });
+    const reply = fake.world.createMessage({ channelId: post.thread.id, content: "Interested. Check your DMs." });
     await h.dispatch("MESSAGE_CREATE", asGateway(fake, reply));
     await waitUntil(async () => (await q("SELECT 1 FROM channel WHERE id = $1", [post.thread.id])).rows.length > 0, { timeoutMs: 10_000, label: "the thread looked up" });
     expect(await has(reply.id)).toBe(true);
@@ -115,7 +115,7 @@ describe("review HIGH 2: a channel found after READY is measured from before the
     await q("DELETE FROM watch"); // the forum unwatched: no forum scan would find the post
     h = await startHarness({ fake, token, appOptions: { bigServerOptions: { timings: NO_BIG } } });
     await h.connect();
-    const post = fake.control.thread({ parentId: ids.forum, name: "diskusi waktu Solo pergi", content: "mulai dari sini", silent: true });
+    const post = fake.control.thread({ parentId: ids.forum, name: "discussion while Solo was away", content: "start here", silent: true });
     for (let i = 0; i < 5; i += 1) fake.control.message({ channelId: post.thread.id, content: `away reply #${i + 1}`, silent: true });
     await h.connect();
     await sleep(500);
@@ -169,7 +169,7 @@ describe("review MEDIUM 3 + 4: big servers and lookups", () => {
     h.app.ingest.storeAll = false;
     h.app.catchup.storeAll = false;
     await h.connect();
-    const post = fake.control.thread({ parentId: ids.chTiny, name: "obrolan baru", content: "halo semua", silent: true });
+    const post = fake.control.thread({ parentId: ids.chTiny, name: "new chat", content: "hello everyone", silent: true });
     const reply = fake.world.createMessage({ channelId: post.thread.id, content: "a reply in a thread Solo never saw" });
     const since = Date.now();
     await h.dispatch("MESSAGE_CREATE", asGateway(fake, reply));

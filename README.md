@@ -1,8 +1,8 @@
 # Discord Solo
 
-A single-user companion for ONE Discord account: connect it (live "Login ulang" in the browser), watch EVERY incoming
+A single-user companion for ONE Discord account: connect it (live sign-in in the browser), watch EVERY incoming
 message live (read-only: DMs, group DMs, every server channel, threads, forum posts), export everything in one click
-("Export semua": offline HTML archive + raw JSON + media, the DM list = the Direct Messages panel), and AI on chosen
+("Export all": offline HTML archive + raw JSON + media, the DM list = the Direct Messages panel), and AI on chosen
 channels and DMs (THE lead filter, plus the owner's own AI filters). Architecture:
 `/home/diaz/Documents/diary/deploys/discord-solo-2026-11/ARCH.md` (0.3.0: section 13). Deploy notes:
 `DEPLOY-0.3.0.md` in the same folder. Engine provenance: `UPSTREAM.md`. Archive format: `src/export/FORMAT.md`.
@@ -17,8 +17,10 @@ docker compose build app
 docker compose run --rm -it app node scripts/set-owner.js      # the ONE owner login
 docker compose up -d app                                       # http://127.0.0.1:18610
 ```
-Then: log in, Akun -> "Hubungkan akun Discord" (login inside the live screen), Live (everything arrives here; "Pilih yang
-dipantau" for leads / AI filters), Export -> "Export semua".
+Sign in, open **Account** (`#/account`), and select **Connect Discord account** to sign in to Discord in the live view.
+In **Live** (`#/live`), choose **Manage watched conversations** to assign Leads or AI Filters. In **Export** (`#/export`),
+choose **Export all** for a full archive. The other dashboard pages are **Leads** (`#/leads`), **AI Filters** (`#/filter`),
+**Claude Accounts** (`#/claude-accounts`), **Settings** (`#/settings`), and **Guide** (`#/guide`).
 
 ## Opening the UI (it holds a Discord session: no LAN / public door)
 The app answers only at its own address. Any other address (another port, the Dell's LAN IP, a hostname) gets a page
@@ -39,9 +41,9 @@ when no Chrome of ours runs. "Stop" in the UI is remembered across restarts.
 
 ## Live monitoring (0.3.0)
 - Every incoming message is stored and shown live (`MONITOR_STORE_ALL=true`, the compose default; false = DMs + watched
-  channels only, as 0.2.0). The Live page filters by server / channel / DMs / "Dipantau saja".
+  channels only, as 0.2.0). The Live page filters by server / channel / DMs / "Watched only".
 - Big servers (more than 75,000 members, or any server Discord announces with a passive update) stream only to a session
-  that opened them: with "Pantau server besar juga" (Pengaturan, on by default) Solo opens every one in its Discord tab
+  that opened them: with **Monitor large servers** (enabled by default under **Settings**) Solo opens every one in its Discord tab
   like a person (first 8-20 s after a fresh session, then 8-25 s apart, at most `BIG_SERVER_MAX_OPENS_PER_HOUR` = 30 per
   rolling hour) and goes back to the Direct Messages home right after Discord's client subscribed it. Off = only big
   servers with a watched channel. The opened channel may show as read on the owner's other devices for that moment
@@ -55,7 +57,7 @@ when no Chrome of ours runs. "Stop" in the UI is remembered across restarts.
 - Storage guard: below `STORAGE_PAUSE_FREE_BYTES` (10 GiB) free, or above `STORAGE_MAX_DB_BYTES` (40 GiB) of database,
   unwatched server messages are not stored (still shown live) and not caught up (their gaps wait); below
   `STORAGE_STOP_FREE_BYTES` (3 GiB) nothing new is stored or caught up. Nothing waiting is lost: it is read once there
-  is room again. The Akun page shows the numbers.
+  is room again. The Account page shows the numbers.
 
 ## AI limits (shared office AI): leads + custom AI filters
 Leads are judged only for channels / DMs ticked "leads" in the watch picker (off by default), custom AI filters only on
@@ -64,8 +66,8 @@ the channels / DMs they are assigned to, both only for posts made after the tick
 with increasing backoff. Set both caps to 0 to keep new items queued.
 
 ## Export and read limits (account safety)
-"Export semua" exports everything behind one confirm that shows the estimate (reads, files, duration). The dashboard
-defaults to “50 pesan terakhir” for DMs. Solo reads the newest 50 messages per conversation or all available messages in a shorter conversation.
+"Export all" exports everything behind one confirm that shows the estimate (reads, files, duration). The dashboard
+defaults to **Latest 50 messages** for DMs. Solo reads the newest 50 messages per conversation or all available messages in a shorter conversation.
 If Discord Web loads a smaller initial batch, Solo reads the remaining messages through the shared reader.
 The recent history option preselects seven days and can take longer as Solo loads older messages. Unscoped API requests
 use the latest 50 messages. Server exports in that mode use known channels and threads.
@@ -77,7 +79,7 @@ catch-up and thread lookups) are capped together at `READER_EXPORT_MAX_PER_HOUR`
 short of them, the monitor takes at most `READER_MONITOR_MAX_PER_HOUR` / `_PER_DAY` (500 / 4000). When a cap is reached
 the export pauses and continues by itself. Any sign that Discord refuses the account (40001 / 40002 / 40003, a captcha
 demand, a Cloudflare block page, 5 refusals in a row) stops every read until the owner checks the account and clicks
-"Sudah saya cek, lanjutkan pembacaan" on Akun. The export uses one Discord Web tab. For DMs it opens the Direct Messages
+**I've checked, resume reads** on **Account**. The export uses one Discord Web tab. For DMs it opens the Direct Messages
 view and selects conversations through the sidebar, scrolling the list when needed. If the link is unavailable, it opens
 the DM URL. Within a server, Export clicks channel links or categories that are already rendered in the sidebar.
 If a channel link is missing, Export uses Discord's channel search to select it.
@@ -88,18 +90,18 @@ The shared reader pauses for a random 1–2 minutes after every 20 reads, includ
 In history modes, Export reads from newest to oldest and saves checkpoints as messages arrive. Opening conversations in Discord Web
 can update their read state. Text and announcement channels are capped at the newest 1,000 messages in the selected range.
 Individual conversation, thread listing, or media failures leave a downloadable partial ZIP with the available data and a summary
-of missing parts. Use "Lanjutkan" to retry incomplete histories and thread listings. The latest completed ZIP stays downloadable
+of missing parts. Use **Resume** to retry incomplete histories and thread listings. The latest completed ZIP stays downloadable
 while the replacement is being built.
 
 ## AI with Claude Code
 
 Install Claude Code in the environment that runs Solo and set `CLAUDE_CLI_PATH` if its executable is outside the PATH.
-In **Akun Claude**, sign in with a Claude account. In **Pengaturan → Layanan AI**, select that account for both Leads
-and Filter AI. Messages wait in the queue when the selected account is signed out. Run `node scripts/ai-canary.js
+In **Claude Accounts**, sign in with a Claude account. In **Settings → AI service**, select that account for both Leads
+and AI Filters. Messages wait in the queue when the selected account is signed out. Run `node scripts/ai-canary.js
 --custom` with Solo's database and data directory to send one synthetic test message.
 
-Solo runs the CLI on the host, and Anthropic processes the text and context of messages assigned to Leads or Filter
-AI. Use those features on conversations approved for that processing. The CLI runs without built-in tools, MCP
+Solo runs the CLI on the host, and Anthropic processes the text and context of messages assigned to Leads or AI
+Filters. Use those features on conversations approved for that processing. The CLI runs without built-in tools, MCP
 connectors, or local session history for judgments. Limit filesystem permissions on `$DATA_DIR/claude-cli` to the
 Solo service account and trusted administrators, especially when the workspace grants access to other users.
 

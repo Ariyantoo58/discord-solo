@@ -25,7 +25,7 @@ const USERS = [
   ["me", "solo_tester", "Solo Tester"],
   ["userA", "ayu.lestari", "Ayu Lestari"],
   ["userB", "budi_s", "Budi Santoso"],
-  ["userBot", "kurir_bot", null, { bot: true }],
+  ["userBot", "courier_bot", null, { bot: true }],
   ["userXss", "xss_tester", "<img src=x onerror=window.__xss=1>"],
   ["userRtl", "maryam.h", "مريم الحسيني"],
   ["userLong", "bartholomew_the_long_named_one", "Bartholomew Alexander Fitzgerald"],
@@ -52,31 +52,31 @@ const USERS = [
 ];
 
 const CHATTER = [
-  "gm semua",
-  "pagi!",
-  "ada yang pakai Godot 4.3?",
-  "build terbaru udah jalan di HP",
-  "nanti malam playtest ya",
-  "wkwk",
-  "mantap",
-  "siapa yang pegang UI?",
-  "coba cek branch dev",
+  "good morning, everyone",
+  "morning!",
+  "anyone using Godot 4.3?",
+  "the latest build runs on mobile",
+  "let’s playtest tonight",
+  "ha ha",
+  "great",
+  "who is handling the UI?",
+  "check the dev branch",
   "thanks!",
   "otw",
-  "lagi rapat bentar",
-  "bug collision-nya masih ada",
-  "udah di-push ke repo",
-  "aku review besok pagi",
-  "keren banget art-nya",
-  "jangan lupa update board",
-  "ada referensi game serupa?",
+  "in a quick meeting",
+  "the collision bug is still there",
+  "pushed to the repo",
+  "I will review it tomorrow morning",
+  "the art looks great",
+  "remember to update the board",
+  "any examples of similar games?",
   "lol",
   "noted",
-  "siap",
-  "deadline jumat ya",
-  "framerate turun di level 3",
-  "shader-nya bikin GPU panas",
-  "sudah coba restart editor?",
+  "ready",
+  "the deadline is Friday",
+  "frame rate drops in level 3",
+  "the shader is heating up the GPU",
+  "have you tried restarting the editor?",
   "nice one",
   "good morning from Bali",
   "anyone up for a quick call?",
@@ -200,7 +200,7 @@ export function seedWorld(world, rng) {
       }
       case 1: {
         const years = rng.int(1, 9);
-        const portfolio = `https://studio-kecil.example/p/${rng.hex(6)}`;
+        const portfolio = `https://small-studio.example/p/${rng.hex(6)}`;
         return `[FOR HIRE] ${role} available, ${years} years of experience. Portfolio: ${portfolio}`;
       }
       case 2:
@@ -324,9 +324,9 @@ export function seedWorld(world, rng) {
     thread.threadMeta.archiveTs = Math.min(archiveTs, base - HOUR);
   };
 
-  // Studio Kecil (small)
+  // Small Studio
   const small = makeGuild("guildSmall", {
-    name: "Studio Kecil",
+    name: "Small Studio",
     large: false,
     memberCount: 1200,
     ownerKey: "userCitra",
@@ -354,13 +354,13 @@ export function seedWorld(world, rng) {
   const general = makeChannel(small, "chGeneral", {
     name: "general",
     parent: catInfo,
-    topic: "Obrolan umum Studio Kecil",
+    topic: "General chat for Small Studio",
   });
   const news = makeChannel(small, "chNews", {
     type: CH.NEWS,
     name: "news",
     parent: catInfo,
-    topic: "Pengumuman resmi",
+    topic: "Official announcements",
     overwrites: [{ id: small.id, type: 0, allow: 0n, deny: PERMS.SEND_MESSAGES }],
   });
   const htmlChan = makeChannel(small, "chHtml", { name: "<b>bold</b>-chan", parent: catInfo, topic: "<i>topic</i>" });
@@ -370,21 +370,21 @@ export function seedWorld(world, rng) {
     topic: "staff only",
     overwrites: [{ id: small.id, type: 0, allow: 0n, deny: PERMS.VIEW_CHANNEL }],
   });
-  const catKerja = makeChannel(small, "catKerja", { type: CH.CATEGORY, name: "Kerja" });
+  const catWork = makeChannel(small, "catWork", { type: CH.CATEGORY, name: "Work" });
   const jobs = makeChannel(small, "chJobs", {
     name: "jobs",
-    parent: catKerja,
-    topic: "Post lowongan di sini. Format: [HIRING] / [FOR HIRE]. <b>No spam</b>",
+    parent: catWork,
+    topic: "Post job openings here. Format: [HIRING] / [FOR HIRE]. <b>No spam</b>",
   });
-  const long = makeChannel(small, "chLong", { name: "long-history", parent: catKerja, topic: "3.000 pesan" });
+  const long = makeChannel(small, "chLong", { name: "long-history", parent: catWork, topic: "3,000 messages" });
   const forum = makeChannel(small, "forum", {
     type: CH.FORUM,
     name: "job-board",
-    parent: catKerja,
-    topic: "Satu post per lowongan",
+    parent: catWork,
+    topic: "One post per job opening",
   });
-  const dev = makeChannel(small, "chDev", { name: "dev", parent: catKerja, topic: "Diskusi teknis" });
-  const lounge = makeChannel(small, "chVoice", { type: CH.VOICE, name: "Lounge", parent: catKerja });
+  const dev = makeChannel(small, "chDev", { name: "dev", parent: catWork, topic: "Technical discussion" });
+  const lounge = makeChannel(small, "chVoice", { type: CH.VOICE, name: "Lounge", parent: catWork });
   const tagNames = [
     ["tagHiring", "Hiring"],
     ["tagForHire", "For Hire"],
@@ -407,12 +407,12 @@ export function seedWorld(world, rng) {
     createdDaysAgo: 200,
     joinedDaysAgo: 150,
   });
-  makeChannel(tiny, "chTiny", { name: "obrolan" });
+  makeChannel(tiny, "chTiny", { name: "chat" });
   ids.extraGuilds = [];
   const extra = Math.max(0, Math.min(200, Number(W.options.extraGuilds) || 0));
   for (let i = 0; i < extra; i += 1) {
     const g = makeGuild(`extraGuild${i + 1}`, {
-      name: `Server Isi ${i + 1}`,
+      name: `Sample Server ${i + 1}`,
       large: false,
       memberCount: 10 + i,
       ownerKey: "userOscar",
@@ -420,8 +420,8 @@ export function seedWorld(world, rng) {
       joinedDaysAgo: 250,
     });
     ids.extraGuilds.push(g.id);
-    const ch = makeChannel(g, null, { name: "umum" });
-    msg(ch, base - (100 + i) * MINUTE, anyMember(), `halo dari Server Isi ${i + 1}`);
+    const ch = makeChannel(g, null, { name: "general" });
+    msg(ch, base - (100 + i) * MINUTE, anyMember(), `hello from Sample Server ${i + 1}`);
   }
   const big = makeGuild("guildLarge", {
     name: "Big Public Server",
@@ -433,7 +433,7 @@ export function seedWorld(world, rng) {
     features: ["COMMUNITY", "NEWS", "DISCOVERABLE", "ANIMATED_ICON"],
   });
   addRole(big, "roleModerator", "Moderator", PERMS.MENTION_EVERYONE, 10181046);
-  const catLarge = makeChannel(big, "catLarge", { type: CH.CATEGORY, name: "Komunitas" });
+  const catLarge = makeChannel(big, "catLarge", { type: CH.CATEGORY, name: "Community" });
   const bigHiring = makeChannel(big, "chLargeHiring", { name: "hiring", parent: catLarge, topic: "Job posts only" });
   const bigChat = makeChannel(big, "chLargeChat", { name: "chat", parent: catLarge, topic: "General chat" });
 
@@ -464,7 +464,7 @@ export function seedWorld(world, rng) {
   const group = makePrivate("groupDm", {
     type: CH.GROUP_DM,
     recipientKeys: ["userB", "userCitra", "userMei"],
-    name: "Proyek X",
+    name: "Project X",
     firstTs: base - 300 * DAY,
   });
 
@@ -479,42 +479,42 @@ export function seedWorld(world, rng) {
   // ----------------------------------------------------------------------------------------------- embed kits
   const richEmbed = (ts) => ({
     type: "rich",
-    title: "Lowongan: Game Programmer (Godot)",
-    url: "https://studio-kecil.example/jobs/godot-programmer",
-    description: "Kami mencari **programmer Godot** untuk proyek 2D.\n- remote\n- 3 bulan",
+    title: "Job opening: Game Programmer (Godot)",
+    url: "https://small-studio.example/jobs/godot-programmer",
+    description: "We need a **Godot programmer** for a 2D project.\n- remote\n- 3 months",
     color: 5814783,
     timestamp: discordTimestamp(ts - HOUR),
     author: {
-      name: "Studio Kecil HR",
-      url: "https://studio-kecil.example/hr",
-      icon_url: "https://studio-kecil.example/hr.png",
-      proxy_icon_url: ext("https://studio-kecil.example/hr.png"),
+      name: "Small Studio HR",
+      url: "https://small-studio.example/hr",
+      icon_url: "https://small-studio.example/hr.png",
+      proxy_icon_url: ext("https://small-studio.example/hr.png"),
     },
     thumbnail: {
-      url: "https://studio-kecil.example/thumb.png",
-      proxy_url: ext("https://studio-kecil.example/thumb.png"),
+      url: "https://small-studio.example/thumb.png",
+      proxy_url: ext("https://small-studio.example/thumb.png"),
       width: 80,
       height: 80,
       flags: 0,
     },
     image: {
-      url: "https://studio-kecil.example/banner.png",
-      proxy_url: ext("https://studio-kecil.example/banner.png"),
+      url: "https://small-studio.example/banner.png",
+      proxy_url: ext("https://small-studio.example/banner.png"),
       width: 640,
       height: 320,
       content_type: "image/png",
       flags: 0,
     },
     footer: {
-      text: "Diposting via Kurir Bot",
-      icon_url: "https://studio-kecil.example/bot.png",
-      proxy_icon_url: ext("https://studio-kecil.example/bot.png"),
+      text: "Posted via Courier Bot",
+      icon_url: "https://small-studio.example/bot.png",
+      proxy_icon_url: ext("https://small-studio.example/bot.png"),
     },
     fields: [
-      { name: "Gaji", value: "$1.000 - $2.000", inline: true },
-      { name: "Lokasi", value: "Remote", inline: true },
-      { name: "Durasi", value: "3 bulan", inline: true },
-      { name: "Syarat", value: "Pengalaman Godot 4, paham GDScript, bisa kerja tim.", inline: false },
+      { name: "Pay", value: "$1,000 - $2,000", inline: true },
+      { name: "Location", value: "Remote", inline: true },
+      { name: "Duration", value: "3 months", inline: true },
+      { name: "Requirements", value: "Godot 4 experience, knowledge of GDScript, and teamwork.", inline: false },
     ],
     content_scan_version: 2,
   });
@@ -536,10 +536,10 @@ export function seedWorld(world, rng) {
   const videoEmbed = () => ({
     type: "video",
     url: "https://video.example/watch?v=dQw4w9WgXcQ",
-    title: "Devlog #1: membuat game dalam 48 jam",
+    title: "Devlog #1: making a game in 48 hours",
     description: "Game jam devlog.",
     color: 16711680,
-    author: { name: "Studio Kecil", url: "https://video.example/@studiokecil" },
+    author: { name: "Small Studio", url: "https://video.example/@smallstudio" },
     provider: { name: "YouTube", url: "https://video.example" },
     thumbnail: {
       url: "https://img.video.example/vi/dQw4w9WgXcQ/maxresdefault.jpg",
@@ -555,7 +555,7 @@ export function seedWorld(world, rng) {
     type: "rich",
     title: "<img src=x onerror=window.__xss=1>",
     url: "javascript:window.__xss=1",
-    description: "<script>window.__xss=1</script> [klik](javascript:window.__xss=1)",
+    description: "<script>window.__xss=1</script> [click](javascript:window.__xss=1)",
     color: 15158332,
     author: { name: "<b onmouseover=window.__xss=1>author</b>", url: "javascript:window.__xss=1" },
     fields: [
@@ -568,7 +568,7 @@ export function seedWorld(world, rng) {
   const ssrfEmbed = () => ({
     type: "rich",
     title: "Metadata check",
-    description: "embed image ke alamat internal",
+    description: "embedded image at an internal address",
     image: {
       url: "http://169.254.169.254/latest/meta-data/",
       proxy_url: "http://127.0.0.1:18610/api/health",
@@ -585,9 +585,9 @@ export function seedWorld(world, rng) {
     if (i === 2) {
       jobsForwardSource = variant(
         "forwardSource",
-        msg(jobs, ts, ids.userKevin, "[HIRING] Godot programmer, remote, 3 bulan. Detail di bawah.", {
+        msg(jobs, ts, ids.userKevin, "[HIRING] Godot programmer, remote, 3 months. Details below.", {
           embeds: [richEmbed(ts)],
-          attachments: [{ filename: "brief.pdf", text: "Brief: Godot programmer, 3 bulan" }],
+          attachments: [{ filename: "brief.pdf", text: "Brief: Godot programmer, 3 months" }],
         })
       );
     } else if (i % 11 < 8) {
@@ -611,8 +611,8 @@ export function seedWorld(world, rng) {
       msg(G, ts, author === ANY ? anyMember() : author, content, extra);
   const files = (...specs) => ({ attachments: specs.map((s) => (typeof s === "string" ? { filename: s } : s)) });
   const MARKDOWN =
-    "**tebal** *miring* _miring juga_ __garis bawah__ ~~coret~~ ||spoiler|| `inline code` ***tebal miring***";
-  const MENTIONS = `<@${ids.userA}> <@!${ids.userB}> cek <#${jobs.id}> ya, <@&${roleRecruiter}> tolong bantu`;
+    "**bold** *italic* _also italic_ __underline__ ~~strike~~ ||spoiler|| `inline code` ***bold italic***";
+  const MENTIONS = `<@${ids.userA}> <@!${ids.userB}>, check <#${jobs.id}>, <@&${roleRecruiter}>, please help`;
   const forwardOf = (source) => ({
     flags: MSG_FLAGS.HAS_SNAPSHOT,
     ref: { type: 1, channelId: source.channelId, messageId: source.id, guildId: gid },
@@ -625,53 +625,53 @@ export function seedWorld(world, rng) {
     },
   });
   const generalVariants = [
-    ["plain", (ts) => (plain = say(ids.userCitra, "Halo semua! Selamat datang di Studio Kecil.")(ts))],
+    ["plain", (ts) => (plain = say(ids.userCitra, "Hello everyone! Welcome to Small Studio.")(ts))],
     ["join", say(ids.userFajar, "", { type: 7 })],
     ["markdown", say(ANY, MARKDOWN)],
     ["codeBlock", say(ANY, "```js\nconst speed = 4;\nfunction move(p) {\n  p.x += speed;\n}\n```")],
     ["codeBlockNoLang", say(ANY, "```\nplain code block\n  indented\n```")],
-    ["quote", say(ANY, "> ini quote satu baris\nini bukan quote")],
-    ["multiQuote", say(ANY, ">>> ini quote\nbanyak baris\nsampai akhir pesan")],
-    ["headers", say(ANY, "# Header Satu\n## Header Dua\n### Header Tiga\nteks biasa")],
-    ["subtext", say(ANY, "-# ini subtext kecil")],
-    ["lists", say(ANY, "Tugas:\n- desain level\n- musik\n  - SFX lompat\n1. pertama\n2. kedua")],
-    ["maskedLink", say(ANY, "Baca [dokumentasi Godot](https://docs.godot.example/en/stable/) dulu ya")],
-    ["bareLink", say(ANY, "repo contoh: https://studio-kecil.example/path/to/repo?tab=readme&ref=main")],
-    ["angleLink", say(ANY, "tanpa preview: <https://studio-kecil.example/no-embed>")],
-    ["escapedMarkdown", say(ANY, "ini \\*bukan miring\\* dan \\`bukan code\\`")],
-    ["newlines", say(ANY, "baris satu\n\nbaris tiga setelah baris kosong\n\n\nbaris enam")],
+    ["quote", say(ANY, "> single-line quote\nplain text")],
+    ["multiQuote", say(ANY, ">>> quote across\nseveral lines\nto the end")],
+    ["headers", say(ANY, "# Heading One\n## Heading Two\n### Heading Three\nplain text")],
+    ["subtext", say(ANY, "-# small subtext")],
+    ["lists", say(ANY, "Tasks:\n- level design\n- music\n  - jump sound effect\n1. first\n2. second")],
+    ["maskedLink", say(ANY, "Read the [Godot documentation](https://docs.godot.example/en/stable/) first")],
+    ["bareLink", say(ANY, "example repository: https://small-studio.example/path/to/repo?tab=readme&ref=main")],
+    ["angleLink", say(ANY, "no preview: <https://small-studio.example/no-embed>")],
+    ["escapedMarkdown", say(ANY, "this is \\*plain text\\* and \\`not code\\`")],
+    ["newlines", say(ANY, "first line\n\nthird line after a blank line\n\n\nsixth line")],
     [
       "mentions",
       say(ids.userCitra, MENTIONS, { mentionIds: [ids.userA, ids.userB], mentionRoleIds: [roleRecruiter] }),
     ],
-    ["everyone", say(ids.userCitra, "@everyone rapat jam 3 sore", { mentionEveryone: true })],
-    ["here", say(ids.userKevin, "@here ada yang online?", { mentionEveryone: true })],
-    ["customEmoji", say(ANY, `<:blobcat:${ids.emojiBlobcat}> <a:partyparrot:${ids.emojiParrot}> 🎉🔥👍 mantap`)],
+    ["everyone", say(ids.userCitra, "@everyone meeting at 3 PM", { mentionEveryone: true })],
+    ["here", say(ids.userKevin, "@here anyone online?", { mentionEveryone: true })],
+    ["customEmoji", say(ANY, `<:blobcat:${ids.emojiBlobcat}> <a:partyparrot:${ids.emojiParrot}> 🎉🔥👍 great`)],
     ["emojiOnly", say(ANY, "🎉")],
-    ["timestamp", say(ANY, "Deadline <t:1700000000:R> (tepatnya <t:1700000000:F>, <t:1700000000:d>)")],
+    ["timestamp", say(ANY, "Deadline <t:1700000000:R> (exactly <t:1700000000:F>, <t:1700000000:d>)")],
     ["richEmbed", (ts) => say(ids.userBot, "", { embeds: [richEmbed(ts)] })(ts)],
     ["linkEmbed", say(ANY, "https://godot.example/article/godot-4-3-a-shared-effort/", { embeds: [linkEmbed()] })],
     ["videoEmbed", say(ANY, "https://video.example/watch?v=dQw4w9WgXcQ", { embeds: [videoEmbed()] })],
     ["imagePng", say(ANY, "", files({ filename: "screenshot.png", width: 320, height: 180 }))],
-    ["imageJpg", say(ANY, "foto meja kerja", files("meja.jpg"))],
+    ["imageJpg", say(ANY, "desk photo", files("desk.jpg"))],
     ["imageGif", say(ANY, "", files({ filename: "loading.gif", width: 64, height: 64 }))],
-    ["spoilerAttachment", say(ANY, "jangan dibuka kalau belum main", files("SPOILER_ending.png"))],
-    ["pdf", say(ANY, "proposal terbaru", files("proposal.pdf"))],
-    ["txt", say(ANY, "", files({ filename: "catatan.txt", text: "catatan rapat\n- satu\n" }))],
+    ["spoilerAttachment", say(ANY, "open after playing", files("SPOILER_ending.png"))],
+    ["pdf", say(ANY, "latest proposal", files("proposal.pdf"))],
+    ["txt", say(ANY, "", files({ filename: "notes.txt", text: "meeting notes\n- one\n" }))],
     ["zip", say(ANY, "asset pack", files("assets.zip"))],
     [
       "multiAttachment",
-      say(ANY, "tiga file sekaligus", files({ filename: "a.png", width: 120, height: 90 }, "b.jpg", "c.pdf")),
+      say(ANY, "three files together", files({ filename: "a.png", width: 120, height: 90 }, "b.jpg", "c.pdf")),
     ],
     [
       "tooLarge",
-      say(ANY, "build final (besar)", files({ filename: "build-final.zip", declaredSize: 80 * 1024 * 1024 })),
+      say(ANY, "final build (large)", files({ filename: "build-final.zip", declaredSize: 80 * 1024 * 1024 })),
     ],
-    ["liar", say(ANY, "file kecil kok", files({ filename: "kecil.bin", mode: "liar", declaredSize: 2048 }))],
+    ["liar", say(ANY, "small file", files({ filename: "small.bin", mode: "liar", declaredSize: 2048 }))],
     ["sticker", say(ANY, "", { stickerItems: [{ id: ids.stickerWave, name: "Wumpus Wave", format_type: 1 }] })],
     [
       "reactions",
-      say(ids.userDimas, "Setuju pakai Godot?", {
+      say(ids.userDimas, "Should we use Godot?", {
         reactions: [
           reaction({ id: null, name: "👍" }, 3, true),
           reaction({ id: null, name: "🔥" }, 1, false),
@@ -682,18 +682,18 @@ export function seedWorld(world, rng) {
     ],
     [
       "pinned",
-      (ts) => (pinned = say(ids.userCitra, "📌 Aturan channel: sopan, no spam, pakai thread.", { pinned: true })(ts)),
+      (ts) => (pinned = say(ids.userCitra, "📌 Channel rules: be respectful, avoid spam, and use threads.", { pinned: true })(ts)),
     ],
     [
       "pinSystem",
       (ts) =>
         say(ids.userCitra, "", { type: 6, ref: { type: 0, channelId: G.id, messageId: pinned.id, guildId: gid } })(ts),
     ],
-    ["edited", (ts) => say(ANY, "ini pesan yang sudah diedit", { editedTs: ts + 5 * MINUTE })(ts)],
+    ["edited", (ts) => say(ANY, "this message was edited", { editedTs: ts + 5 * MINUTE })(ts)],
     [
       "reply",
       (ts) =>
-        say(ids.userEka, "setuju sama ini", {
+        say(ids.userEka, "I agree", {
           type: 19,
           ref: { type: 0, channelId: G.id, messageId: plain.id, guildId: gid },
           mentionIds: [plain.authorId],
@@ -702,7 +702,7 @@ export function seedWorld(world, rng) {
     [
       "replyDeleted",
       (ts) =>
-        say(ids.userGita, "balas pesan yang sudah dihapus", {
+        say(ids.userGita, "replying to a deleted message", {
           type: 19,
           ref: { type: 0, channelId: G.id, messageId: mint(ts - 10 * MINUTE, G.space), guildId: gid },
         })(ts),
@@ -713,7 +713,7 @@ export function seedWorld(world, rng) {
       (ts) =>
         say(ids.userCitra, "", {
           poll: {
-            question: { text: "Engine untuk game berikutnya?" },
+            question: { text: "Engine for the next game?" },
             answers: [
               { answer_id: 1, poll_media: { text: "Godot", emoji: { id: null, name: "🤖" } } },
               { answer_id: 2, poll_media: { text: "Unity" } },
@@ -736,21 +736,21 @@ export function seedWorld(world, rng) {
     [
       "long4000",
       (ts) => {
-        const tail = " [akhir 4000]";
+        const tail = " [end at 4000]";
         let text = "";
         while (text.length < 4000) text += LOREM;
         return say(ids.userLong, text.slice(0, 4000 - tail.length) + tail)(ts);
       },
     ],
-    ["zalgo", (ts) => say(ANY, zalgo("Zalgo datang menyerang"))(ts)],
+    ["zalgo", (ts) => say(ANY, zalgo("Zalgo is here to stay!"))(ts)],
     ["arabic", say(ids.userRtl, "مرحبا بالجميع! هذا نص عربي لاختبار الاتجاه من اليمين إلى اليسار.")],
     ["hebrew", say(ANY, "שלום לכולם! זה טקסט בעברית לבדיקת כיוון מימין לשמאל.")],
-    ["mixedRtl", say(ANY, "Meeting jam 10:00 مع الفريق lalu שלום ok")],
+    ["mixedRtl", say(ANY, "Meeting at 10:00 مع الفريق then שלום ok")],
     ["xssScript", say(ids.userXss, "<script>window.__xss=1</script>")],
     ["xssImg", say(ids.userXss, '<img src=x onerror="window.__xss=1">')],
     [
       "xssMaskedLink",
-      say(ids.userXss, "[click](javascript:window.__xss=1) dan [ini](javascript:alert(document.cookie))"),
+      say(ids.userXss, "[click](javascript:window.__xss=1) and [this](javascript:alert(document.cookie))"),
     ],
     ["xssEmbed", say(ids.userXss, "", { embeds: [xssEmbed()] })],
     ["xssFilename", say(ids.userXss, "", files('"><img src=x onerror=window.__xss=1>.png'))],
@@ -771,19 +771,19 @@ export function seedWorld(world, rng) {
       "ssrfRedirect",
       say(ids.userXss, "", files({ filename: "r.png", mode: "redirect", declaredSize: 1234, width: 10, height: 10 })),
     ],
-    ["xssAuthor", say(ids.userXss, "halo dari user dengan nama aneh")],
+    ["xssAuthor", say(ids.userXss, "hello from a user with a strange name")],
     ["rtlAuthor", say(ids.userRtl, "سلام")],
-    ["longNameAuthor", say(ids.userLong, "nama saya panjang sekali")],
+    ["longNameAuthor", say(ids.userLong, "my name is very long")],
     [
       "botMessage",
       say(ids.userBot, "", {
         embeds: [
           {
             type: "rich",
-            title: "Kurir Bot",
-            description: "Pengingat: standup jam 10.",
+            title: "Courier Bot",
+            description: "Reminder: standup at 10.",
             color: 3447003,
-            footer: { text: "Kurir Bot v2" },
+            footer: { text: "Courier Bot v2" },
           },
         ],
       }),
@@ -807,7 +807,7 @@ export function seedWorld(world, rng) {
 
   let newsThreadParent = null;
   times(20, base - 300 * DAY, base - 3 * DAY).forEach((ts, i) => {
-    const record = msg(news, ts, ids.userCitra, `📢 Update v0.${i + 1}: ${rng.pick(TASKS)} selesai.`, {
+    const record = msg(news, ts, ids.userCitra, `📢 Update v0.${i + 1}: ${rng.pick(TASKS)} completed.`, {
       flags: MSG_FLAGS.CROSSPOSTED,
     });
     if (i === 15) newsThreadParent = record;
@@ -815,7 +815,7 @@ export function seedWorld(world, rng) {
   const newsThread = makeThread(news, "threadNews", {
     id: newsThreadParent.id,
     type: CH.NEWS_THREAD,
-    name: "Diskusi update v0.16",
+    name: "Discussion for update v0.16",
     ownerId: ids.userCitra,
     createTs: newsThreadParent.ts,
     memberIds: [ids.me],
@@ -829,10 +829,10 @@ export function seedWorld(world, rng) {
   times(3, newsThreadParent.ts + MINUTE, base - 2 * DAY).forEach((ts) => msg(newsThread, ts, anyMember(), chatter()));
 
   times(12, base - 350 * DAY, base - 5 * DAY).forEach((ts, i) => {
-    msg(noAccess, ts, ids.userCitra, `rahasia staff #${i + 1}`);
+    msg(noAccess, ts, ids.userCitra, `staff-only message #${i + 1}`);
   });
   times(3, base - 50 * DAY, base - 4 * DAY).forEach((ts, i) => {
-    msg(htmlChan, ts, anyMember(), ["tes nama channel aneh", "<b>bukan tebal</b>", "ok"][i]);
+    msg(htmlChan, ts, anyMember(), ["testing a strange channel name", "<b>plain text</b>", "ok"][i]);
   });
   times(5, base - 60 * DAY, base - DAY).forEach((ts) => msg(lounge, ts, anyMember(), `(voice chat) ${chatter()}`));
 
@@ -842,7 +842,7 @@ export function seedWorld(world, rng) {
   devTimes.forEach((ts, i) => {
     if (i === 4 || i === 12) {
       const archivedThread = makeThread(dev, i === 4 ? "threadDevArchived" : "threadDevArchived2", {
-        name: i === 4 ? "ide-lama" : "rilis-v1",
+        name: i === 4 ? "old-ideas" : "release-v1",
         ownerId: ids.userDimas,
         createTs: ts - 1,
         memberIds: i === 12 ? [ids.me] : [],
@@ -857,7 +857,7 @@ export function seedWorld(world, rng) {
       threadTimes.forEach((t) => msg(archivedThread, t, rng.pick([ids.userDimas, ids.userEka, ids.me]), chatter()));
       archive(archivedThread, threadTimes[threadTimes.length - 1] + 3 * DAY);
     } else if (i === 8) {
-      devThreadParent = variant("threadParent", msg(dev, ts, ids.userEka, "Kita lacak bug di thread ini ya"));
+      devThreadParent = variant("threadParent", msg(dev, ts, ids.userEka, "Let’s track the bug in this thread"));
     } else {
       msg(dev, ts, anyMember(), chatter());
     }
@@ -885,7 +885,7 @@ export function seedWorld(world, rng) {
   const privateCreate = devTimes[20] + 1;
   const privateThread = makeThread(dev, "threadPrivate", {
     type: CH.PRIVATE_THREAD,
-    name: "rahasia-tim",
+    name: "team-private",
     ownerId: ids.userCitra,
     createTs: privateCreate,
     memberIds: [ids.me],
@@ -905,14 +905,14 @@ export function seedWorld(world, rng) {
     const ownerId = mine ? ids.me : anyMember();
     const isPinned = i === 12;
     const title = isPinned
-      ? "Aturan job-board (baca dulu)"
-      : `${rng.pick(["Hiring", "For hire", "Paid", "Collab"])}: ${rng.pick(ROLES)} untuk ${rng.pick(GENRES)}`;
+      ? "Job board rules (read first)"
+      : `${rng.pick(["Hiring", "For hire", "Paid", "Collab"])}: ${rng.pick(ROLES)} for ${rng.pick(GENRES)}`;
     const replyCount = rng.int(0, 14);
     const repliers = new Set();
     const post = makeThread(forum, null, { name: title, ownerId, createTs, memberIds: [] });
     post.appliedTags = rng.shuffle(tagIds).slice(0, rng.int(1, 2));
     if (isPinned) post.flags = 2;
-    msg(post, createTs, ownerId, isPinned ? "Satu post per lowongan. Sebutkan budget dan durasi." : hiringPost(i), {
+    msg(post, createTs, ownerId, isPinned ? "One post per job opening. Include the budget and duration." : hiringPost(i), {
       id: post.id,
       attachments: i % 5 === 0 ? [{ filename: "portfolio.png", width: 160, height: 120 }] : [],
     });
@@ -945,7 +945,7 @@ export function seedWorld(world, rng) {
   times(1200, base - 399 * DAY, base - 45 * MINUTE).forEach((ts, i) => {
     const author = i % 2 === 0 ? ids.userA : ids.me;
     const extraFields = {};
-    if (i % 150 === 75) extraFields.attachments = [{ filename: `foto-${i + 1}.png`, width: 96, height: 72 }];
+    if (i % 150 === 75) extraFields.attachments = [{ filename: `photo-${i + 1}.png`, width: 96, height: 72 }];
     if (i % 97 === 13) extraFields.editedTs = ts + 2 * MINUTE;
     if (i % 50 === 25) extraFields.reactions = [reaction({ id: null, name: "😂" }, 1, i % 100 === 25)];
     msg(dmLong, ts, author, `[${String(i + 1).padStart(4, "0")}] ${chatter()}`, extraFields);
@@ -961,19 +961,19 @@ export function seedWorld(world, rng) {
     call: { participants, ended_timestamp: discordTimestamp(ts + minutes * MINUTE) },
   });
   const dmBVariants = new Map([
-    [3, ["dmPng", inDmB(ids.userB, "ini bug-nya", files({ filename: "screenshot-bug.png", width: 200, height: 120 }))]],
-    [6, ["dmPdf", inDmB(ids.me, "kontraknya", files("kontrak.pdf"))]],
+    [3, ["dmPng", inDmB(ids.userB, "here is the bug", files({ filename: "screenshot-bug.png", width: 200, height: 120 }))]],
+    [6, ["dmPdf", inDmB(ids.me, "here is the contract", files("contract.pdf"))]],
     [9, ["dmZip", inDmB(ids.userB, "", files("source.zip"))]],
-    [11, ["dmTxt", inDmB(ids.userB, "log error", files({ filename: "log.txt", text: "ERROR at line 42\n" }))]],
-    [13, ["dmSpoiler", inDmB(ids.userB, "", files("SPOILER_rahasia.png"))]],
+    [11, ["dmTxt", inDmB(ids.userB, "error log", files({ filename: "log.txt", text: "ERROR at line 42\n" }))]],
+    [13, ["dmSpoiler", inDmB(ids.userB, "", files("SPOILER_secret.png"))]],
     [15, ["dmGif", inDmB(ids.me, "", files({ filename: "lol.gif", width: 48, height: 48 }))]],
-    [17, ["dmMultiAttachment", inDmB(ids.userB, "dua gambar", files("kiri.png", "kanan.jpg"))]],
+    [17, ["dmMultiAttachment", inDmB(ids.userB, "two images", files("left.png", "right.jpg"))]],
     [
       20,
       [
         "dmReply",
         (ts) =>
-          inDmB(ids.me, "oke aku cek", {
+          inDmB(ids.me, "okay, I will check", {
             type: 19,
             ref: { type: 0, channelId: dmB.id, messageId: dmFirst.id },
             mentionIds: [ids.userB],
@@ -985,7 +985,7 @@ export function seedWorld(world, rng) {
       [
         "dmReplyDeleted",
         (ts) =>
-          inDmB(ids.userB, "yang tadi kehapus", {
+          inDmB(ids.userB, "that message was deleted", {
             type: 19,
             ref: { type: 0, channelId: dmB.id, messageId: mint(ts - MINUTE, dmB.space) },
           })(ts),
@@ -993,7 +993,7 @@ export function seedWorld(world, rng) {
     ],
     [25, ["dmForward", (ts) => inDmB(ids.me, "", forwardOf(jobsForwardSource))(ts)]],
     [28, ["dmCall", (ts) => inDmB(ids.userB, "", call(ts, [ids.userB, ids.me], 12))(ts)]],
-    [31, ["dmEdited", (ts) => inDmB(ids.me, "jadi besok ya (edit)", { editedTs: ts + 3 * MINUTE })(ts)]],
+    [31, ["dmEdited", (ts) => inDmB(ids.me, "let’s do tomorrow (edited)", { editedTs: ts + 3 * MINUTE })(ts)]],
     [
       34,
       [
@@ -1003,7 +1003,7 @@ export function seedWorld(world, rng) {
         }),
       ],
     ],
-    [37, ["dmPinned", inDmB(ids.userB, "alamat repo: https://studio-kecil.example/repo", { pinned: true })]],
+    [37, ["dmPinned", inDmB(ids.userB, "repository address: https://small-studio.example/repo", { pinned: true })]],
   ]);
   times(40, base - 380 * DAY, base - 3 * HOUR).forEach((ts, i) => {
     const entry = dmBVariants.get(i);
@@ -1018,39 +1018,39 @@ export function seedWorld(world, rng) {
     if (i === 0) {
       msg(dmBot, ts, ids.userBot, "", {
         embeds: [
-          { type: "rich", title: "Selamat datang!", description: "Aku Kurir Bot. Ketik `help`.", color: 3447003 },
+          { type: "rich", title: "Welcome!", description: "I’m Courier Bot. Type `help`.", color: 3447003 },
         ],
       });
     } else if (i === 2) {
       variant(
         "botComponents",
-        msg(dmBot, ts, ids.userBot, "Konfirmasi pesanan kamu:", {
+        msg(dmBot, ts, ids.userBot, "Confirm your order:", {
           components: [
             {
               type: 1,
               id: 1,
               components: [
-                { type: 2, id: 2, style: 1, label: "Konfirmasi", custom_id: "confirm" },
-                { type: 2, id: 3, style: 5, label: "Buka situs", url: "https://studio-kecil.example" },
+                { type: 2, id: 2, style: 1, label: "Confirm", custom_id: "confirm" },
+                { type: 2, id: 3, style: 5, label: "Open website", url: "https://small-studio.example" },
               ],
             },
           ],
         })
       );
     } else if (i === 4) {
-      msg(dmBot, ts, ids.userBot, "Pesanan kamu sudah dikirim.");
+      msg(dmBot, ts, ids.userBot, "Your order has shipped.");
     } else {
       msg(dmBot, ts, ids.me, i === 1 ? "help" : "ok");
     }
   });
 
   times(3, base - 20 * DAY, base - 19 * DAY).forEach((ts, i) => {
-    msg(dmXss, ts, i === 1 ? ids.me : ids.userXss, ["hai", "siapa ini?", "<script>window.__xss=1</script>"][i]);
+    msg(dmXss, ts, i === 1 ? ids.me : ids.userXss, ["hi", "who is this?", "<script>window.__xss=1</script>"][i]);
   });
 
-  // Group DM "Proyek X" (60), with the recipient / name / icon / call system lines.
+  // Group DM "Project X" (60), with the recipient / name / icon / call system lines.
   const groupSystem = new Map([
-    [0, ["groupNameChange", (ts) => msg(group, ts, ids.me, "Proyek X", { type: 4 })]],
+    [0, ["groupNameChange", (ts) => msg(group, ts, ids.me, "Project X", { type: 4 })]],
     [1, ["groupRecipientAdd", (ts) => msg(group, ts, ids.me, "", { type: 1, mentionIds: [ids.userJoko] })]],
     [5, ["groupRecipientAddMei", (ts) => msg(group, ts, ids.me, "", { type: 1, mentionIds: [ids.userMei] })]],
     [9, ["groupIconChange", (ts) => msg(group, ts, ids.userCitra, "", { type: 5 })]],
@@ -1078,8 +1078,8 @@ export function seedWorld(world, rng) {
  *   dmRequest   a message request (is_message_request): not in the panel ("Message Requests")
  *   dmSpam      a spam request (is_spam + is_message_request): not in the panel ("Spam")
  *   dmClosed    a DM the account closed before Solo ever connected: in no READY, not in the panel
- *   guildMega   "Mega Komunitas", 90,000 members: Discord streams it only to a subscribed session (lazy)
- *   guildMid    "Server Menengah", 5,000 members, `large` like most community servers, streamed normally (no click)
+ *   guildMega   "Mega Community", 90,000 members: Discord streams it only to a subscribed session (lazy)
+ *   guildMid    "Mid-size Server", 5,000 members, `large` like most community servers, streamed normally (no click)
  */
 function seedFullCoverage({ W, ids, rng, base, mint, msg, times, makeGuild, makeChannel, makePrivate, relationship, chatter, hiringPost, seedShift }) {
   for (const [key, username, globalName] of [
@@ -1116,7 +1116,7 @@ function seedFullCoverage({ W, ids, rng, base, mint, msg, times, makeGuild, make
   times(4, base - 149 * DAY, base - 100 * DAY).forEach((ts, i) => msg(dmClosed, ts, i % 2 ? ids.me : ids.userGita, chatter()));
 
   const mega = makeGuild("guildMega", {
-    name: "Mega Komunitas",
+    name: "Mega Community",
     large: true,
     memberCount: 90_000,
     ownerKey: "userOscar",
@@ -1124,21 +1124,21 @@ function seedFullCoverage({ W, ids, rng, base, mint, msg, times, makeGuild, make
     joinedDaysAgo: 300,
     features: ["COMMUNITY"],
   });
-  const catMega = makeChannel(mega, "catMega", { type: CH.CATEGORY, name: "Umum" });
-  const megaChat = makeChannel(mega, "chMegaChat", { name: "umum", parent: catMega, topic: "Ngobrol santai" });
-  const megaJobs = makeChannel(mega, "chMegaJobs", { name: "lowongan", parent: catMega, topic: "Lowongan kerja" });
+  const catMega = makeChannel(mega, "catMega", { type: CH.CATEGORY, name: "General" });
+  const megaChat = makeChannel(mega, "chMegaChat", { name: "general", parent: catMega, topic: "Casual chat" });
+  const megaJobs = makeChannel(mega, "chMegaJobs", { name: "job-openings", parent: catMega, topic: "Job openings" });
   const members = ["userA", "userB", "userCitra", "userDimas", "userEka", "userFajar", "userKevin", "userMei"].map((k) => ids[k]);
   times(40, base - 290 * DAY, base - 40 * MINUTE).forEach((ts) => msg(megaChat, ts, rng.pick(members), chatter()));
   times(10, base - 200 * DAY, base - 5 * HOUR).forEach((ts, i) => msg(megaJobs, ts, rng.pick(members), hiringPost(i)));
 
   const mid = makeGuild("guildMid", {
-    name: "Server Menengah",
+    name: "Mid-size Server",
     large: true,
     memberCount: 5000,
     ownerKey: "userDimas",
     createdDaysAgo: 500,
     joinedDaysAgo: 100,
   });
-  const midChat = makeChannel(mid, "chMidChat", { name: "obrolan", topic: "Server menengah" });
+  const midChat = makeChannel(mid, "chMidChat", { name: "chat", topic: "Mid-size server" });
   times(15, base - 90 * DAY, base - 50 * MINUTE).forEach((ts) => msg(midChat, ts, rng.pick(members), chatter()));
 }

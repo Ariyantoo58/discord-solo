@@ -7,7 +7,7 @@ import { migrate } from "../../src/db/migrate.js";
 import { q } from "../../src/db/pool.js";
 import { describeAi, saveAiSettings } from "../../src/leads/ai-client.js";
 import { Catcher, listLeads } from "../../src/leads/catcher.js";
-import { ensureLeadFilterSeeded, invalidateLeadFilterCache } from "../../src/leads/filter-store.js";
+import { computeLeadFilterVersion, ensureLeadFilterSeeded, getLeadFilter, invalidateLeadFilterCache, replaceLeadFilter } from "../../src/leads/filter-store.js";
 import { startAiStub } from "../ai-stub/server.mjs";
 import { seedClaudeFixture, stubClaudeCompletion } from "./claude-fixture.js";
 import { recreateTestDb } from "./test-db.js";
@@ -30,7 +30,7 @@ function post({ content, channelId = "501", authorId = "900", type = 0, thread =
   const id = nextId();
   return {
     message: { id, channel_id: thread ? thread.id : channelId, guild_id: "500", type, content, timestamp: new Date().toISOString(), author: { id: authorId, username: "poster" } },
-    info: { kind: thread ? "thread" : "guild", name: thread ? thread.name : "jobs", parent_name: thread ? "job-board" : null, guild_name: "Studio Kecil", guild_id: "500", ...info },
+    info: { kind: thread ? "thread" : "guild", name: thread ? thread.name : "jobs", parent_name: thread ? "job-board" : null, guild_name: "Small Studio", guild_id: "500", ...info },
     decision: { watched: true, leads: true },
     source: "realtime",
     thread,
@@ -66,6 +66,29 @@ afterAll(async () => {
   await ai.close();
 });
 
+it("upgrades the previous bundled lead filter while preserving uploaded filters", async () => {
+  const file = new URL("../../seed/lead_filter_seed.json", import.meta.url);
+  const bundled = JSON.parse(fs.readFileSync(file, "utf8"));
+  const previous = { ...bundled, version: "f1869ae8dfabd20f", text: "Previous bundled prompt" };
+  await q("UPDATE setting SET value = $1 WHERE key = 'lead_filter'", [previous]);
+  invalidateLeadFilterCache();
+  try {
+    expect((await getLeadFilter()).filter.version).toBe(previous.version);
+    await ensureLeadFilterSeeded(file);
+    expect((await getLeadFilter()).filter).toMatchObject({ version: bundled.version, text: bundled.text });
+
+    const custom = { ...bundled, text: "Review posts for Godot opportunities." };
+    custom.version = computeLeadFilterVersion(custom);
+    expect(await replaceLeadFilter(custom)).toMatchObject({ ok: true });
+    expect((await ensureLeadFilterSeeded(file)).status).toBe("present");
+    invalidateLeadFilterCache();
+    expect((await getLeadFilter()).filter).toMatchObject({ version: custom.version, text: custom.text });
+  } finally {
+    await q("UPDATE setting SET value = $1 WHERE key = 'lead_filter'", [bundled]);
+    invalidateLeadFilterCache();
+  }
+});
+
 describe("lead catcher", () => {
   it("judges a hiring post (approved, tier, columns) and a supply-side post (rejected)", async () => {
     await catcher.onMessage(post({ content: "Hiring: need a Unity developer for our mobile game, paid $800" }));
@@ -82,7 +105,7 @@ describe("lead catcher", () => {
     expect(call.model).toBeUndefined();
     expect(call.reasoning_effort).toBe("medium");
     expect(call.response_format.json_schema.strict).toBe(true);
-    expect(call.messages[1].content).toMatch(/^source: discord\nserver: Studio Kecil\nchannel: #jobs\nthread_title: -\nposted_at: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\njudged_at: /);
+    expect(call.messages[1].content).toMatch(/^source: discord\nserver: Small Studio\nchannel: #jobs\nthread_title: -\nposted_at: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\njudged_at: /);
   });
 
   it("skips our own posts, system lines, thread replies; a forum post's first message is a lead with its title", async () => {

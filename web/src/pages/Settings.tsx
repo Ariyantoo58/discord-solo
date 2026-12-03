@@ -96,13 +96,13 @@ function AiForm({ refresh }: { refresh: () => void }) {
 						))}
 					</select>
 				</label>
-			) : <p className="notice warn">{"Sign in under "}<a href="#/akun-claude">Claude Accounts</a>{" before selecting an account."}</p>}
+			) : <p className="notice warn">{"Sign in under "}<a href="#/claude-accounts">Claude Accounts</a>{" before selecting an account."}</p>}
 			{msg && <p className={`notice ${msg.ok ? "ok" : "bad"}`} role={msg.ok ? "status" : "alert"}>{msg.text}</p>}
 			<div className="row gap wrap settings-actions">
 				<button className="btn primary" type="submit" disabled={busy || !claudeAccountId || claudeAccountId === info.claude.accountId}>
 					{busy ? "Saving…" : "Save account"}
 				</button>
-				<a className="btn" href="#/akun-claude"><Icon name="account" />{" Manage Claude accounts"}</a>
+				<a className="btn" href="#/claude-accounts"><Icon name="account" />{" Manage Claude accounts"}</a>
 			</div>
 		</form>
 	);
@@ -158,7 +158,7 @@ function FilterCard() {
 	);
 }
 
-/** R1: "Pantau server besar juga" (on by default), with its risk in plain words. */
+/** R1: "Monitor large servers too" (on by default), with its risk in plain words. */
 function MonitorSettings({ refresh }: { refresh: () => void }) {
 	const [info, setInfo] = useState<{ storeAll: boolean; bigServers: BigServersInfo | null } | null>(null);
 	const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);

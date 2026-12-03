@@ -69,7 +69,7 @@ describe("R1: every incoming message, live", () => {
     expect(feed.json.map((f) => f.id)).toContain(record.id);
   });
 
-  it("REGRESSION: the feed filters by server, channel (+ its threads), DMs only and 'dipantau saja'", async () => {
+  it("REGRESSION: the feed filters by server, channel (+ its threads), DMs only and 'watched only'", async () => {
     expect((await h.http("/watch", { method: "PUT", body: { items: [{ channelId: ids.chDev }] } })).status).toBe(200);
     const inDev = fake.world.createMessage({ channelId: ids.chDev, content: "watched dev post" });
     const inThread = fake.world.createMessage({ channelId: ids.threadDev, content: "watched thread reply" });
@@ -98,12 +98,12 @@ describe("R1: every incoming message, live", () => {
 
   it("REGRESSION: a reply in a thread Solo never saw is stored, its parent is read ONCE, and it counts as the watched parent's", async () => {
     // the thread exists on Discord, Solo was never told (not joined, not in READY)
-    const { thread } = fake.control.thread({ parentId: ids.chDev, name: "thread baru tak dikenal", content: "starter", silent: true });
+    const { thread } = fake.control.thread({ parentId: ids.chDev, name: "unknown new thread", content: "starter", silent: true });
     const since = Date.now();
     const messages = [];
     h.app.ingest.on("message", (e) => messages.push(e));
-    const reply = fake.world.createMessage({ channelId: thread.id, content: "balasan di thread yang belum dikenal" });
-    const reply2 = fake.world.createMessage({ channelId: thread.id, content: "balasan kedua" });
+    const reply = fake.world.createMessage({ channelId: thread.id, content: "reply in a previously unknown thread" });
+    const reply2 = fake.world.createMessage({ channelId: thread.id, content: "second reply" });
     await h.dispatch("MESSAGE_CREATE", asGateway(fake, reply));
     await h.dispatch("MESSAGE_CREATE", asGateway(fake, reply2));
     expect(await stored(reply.id)).toBeTruthy();
@@ -115,7 +115,7 @@ describe("R1: every incoming message, live", () => {
     expect(watched).toEqual(expect.arrayContaining([reply.id, reply2.id]));
   });
 
-  it("REGRESSION: an edit of a message Solo never had is stored as its edited version; 'diedit' survives a reload", async () => {
+  it("REGRESSION: an edit of a message Solo never had is stored as its edited version; the edited label survives a reload", async () => {
     const record = fake.world.createMessage({ channelId: ids.chJobs, content: "posted while Solo was away" });
     fake.world.editMessage(ids.chJobs, record.id, { content: "edited after Solo came back" });
     await h.dispatch("MESSAGE_UPDATE", asGateway(fake, record));
@@ -124,12 +124,12 @@ describe("R1: every incoming message, live", () => {
     expect(row.raw.content).toBe("edited after Solo came back");
     expect(row.edited_at).toBeTruthy();
     // a stored message edited live: after a reload (the feed API), the row still carries its edit time
-    const live = fake.world.createMessage({ channelId: ids.dmB, content: "sebelum diedit" });
+    const live = fake.world.createMessage({ channelId: ids.dmB, content: "before the edit" });
     await h.dispatch("MESSAGE_CREATE", asGateway(fake, live));
-    fake.world.editMessage(ids.dmB, live.id, { content: "sesudah diedit" });
+    fake.world.editMessage(ids.dmB, live.id, { content: "after the edit" });
     await h.dispatch("MESSAGE_UPDATE", asGateway(fake, live));
     const items = (await h.http("/feed?limit=200")).json;
-    expect(items.find((f) => f.id === live.id)).toMatchObject({ content: "sesudah diedit" });
+    expect(items.find((f) => f.id === live.id)).toMatchObject({ content: "after the edit" });
     expect(items.find((f) => f.id === live.id).editedAt).toBeTruthy();
     expect(items.find((f) => f.id === record.id).editedAt).toBeTruthy();
   });
@@ -165,7 +165,7 @@ describe("R2: the DM list equals the Direct Messages panel", () => {
     expect(await exportDmIds({})).not.toContain(ids.dmBot);
     expect(await exportDmIds({})).toEqual([...fake.world.summary().dmPanel].sort());
     // a message in it puts it back in the panel (Discord sends only the MESSAGE_CREATE here)
-    const record = fake.world.createMessage({ channelId: ids.dmBot, content: "halo lagi" });
+    const record = fake.world.createMessage({ channelId: ids.dmBot, content: "hello again" });
     await h.dispatch("MESSAGE_CREATE", asGateway(fake, record));
     expect((await q("SELECT closed_at FROM channel WHERE id = $1", [ids.dmBot])).rows[0].closed_at).toBeNull();
     expect(await exportDmIds({})).toContain(ids.dmBot);
@@ -183,7 +183,7 @@ describe("R2: the DM list equals the Direct Messages panel", () => {
 
 describe("R2: READY structure", () => {
   it("REGRESSION: a full READY marks a channel deleted while Solo was away; a channel created meanwhile is stored", async () => {
-    const created = fake.control.channelCreate({ guildId: ids.guildSmall, name: "baru-saat-pergi", silent: true });
+    const created = fake.control.channelCreate({ guildId: ids.guildSmall, name: "created-while-away", silent: true });
     fake.control.channelDelete({ channelId: ids.chHtml, silent: true });
     await h.connect();
     const rows = (await q("SELECT id::text, deleted_at FROM channel WHERE id = ANY($1::bigint[])", [[created.id, ids.chHtml]])).rows;

@@ -15,20 +15,20 @@ import { socket } from "./ws";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const TABS = [
-	{ id: "akun", group: "Discord", label: "Account", title: "Discord account", icon: "account", description: "Manage your Discord connection and check monitoring status." },
+	{ id: "account", group: "Discord", label: "Account", title: "Discord account", icon: "account", description: "Manage your Discord connection and check monitoring status." },
 	{ id: "live", group: "Discord", label: "Live", title: "Live monitoring", icon: "live", description: "Read recent messages and choose conversations to watch." },
 	{ id: "export", group: "Discord", label: "Export", title: "Export conversations", icon: "export", description: "Save Discord conversations as a ZIP archive you can open offline." },
 	{ id: "leads", group: "AI", label: "Leads", title: "Leads", icon: "leads", description: "Review opportunities from watched channels and DMs." },
 	{ id: "filter", group: "AI", label: "AI Filters", title: "AI Filters", icon: "filter", description: "Flag messages that match rules you create." },
-	{ id: "akun-claude", group: "AI", label: "Claude Accounts", title: "Claude Accounts", icon: "lock", description: "Connect Claude accounts and check which profiles are available for AI." },
-	{ id: "pengaturan", group: "", label: "Settings", title: "Settings", icon: "settings", description: "Manage AI, Discord monitoring, and your Solo session." },
-	{ id: "panduan", group: "", label: "Guide", title: "User guide", icon: "guide", description: "" },
+	{ id: "claude-accounts", group: "AI", label: "Claude Accounts", title: "Claude Accounts", icon: "lock", description: "Connect Claude accounts and check which profiles are available for AI." },
+	{ id: "settings", group: "", label: "Settings", title: "Settings", icon: "settings", description: "Manage AI, Discord monitoring, and your Solo session." },
+	{ id: "guide", group: "", label: "Guide", title: "User guide", icon: "guide", description: "" },
 ] as const satisfies readonly { id: string; group: string; label: string; title: string; icon: IconName; description: string }[];
 type TabId = (typeof TABS)[number]["id"];
 
 const routeFromHash = (): { tab: TabId; watch: boolean } => {
 	const [id, query] = location.hash.replace(/^#\/?/, "").split("?");
-	const tab = id === "claude" ? "akun-claude" : TABS.find((t) => t.id === id)?.id ?? "akun";
+	const tab = id === "claude" ? "claude-accounts" : TABS.find((t) => t.id === id)?.id ?? "account";
 	return { tab, watch: tab === "live" && new URLSearchParams(query).get("watch") === "1" };
 };
 
@@ -118,7 +118,7 @@ export function App() {
 				}
 			}}>
 				<div className="sidebar-top">
-					<a className="brand" href="#/akun"><BrandMark /><span>Discord <strong>Solo</strong></span></a>
+					<a className="brand" href="#/account"><BrandMark /><span>Discord <strong>Solo</strong></span></a>
 					<div className="sidebar-controls">
 						{status?.app.testMode && <span className="tag warn workspace-test">Test mode</span>}
 						<button className="nav-toggle" ref={menuButton} type="button" aria-expanded={menuOpen} aria-controls="workspace-menu" onClick={() => setMenuOpen((open) => !open)}>
@@ -149,7 +149,7 @@ export function App() {
 						<h1>{activeTab.title}</h1>
 						{activeTab.description && <p>{activeTab.description}</p>}
 					</div>
-					<a href="#/akun" className={`pill connection-indicator ${serverOffline ? "warn" : STATE_TONE[state] || "idle"}`} aria-label={`Connection status: ${connectionText}`} data-testid="conn-pill" data-state={state}>
+					<a href="#/account" className={`pill connection-indicator ${serverOffline ? "warn" : STATE_TONE[state] || "idle"}`} aria-label={`Connection status: ${connectionText}`} data-testid="conn-pill" data-state={state}>
 						<span className="dot" />
 						{!serverOffline && <span className="connection-service">Discord</span>}
 						{connectionText}
@@ -158,14 +158,14 @@ export function App() {
 				{statusError && <p className="notice bad" role="alert">
 					{"Could not load Solo status. "}{statusError} <button className="text-button" type="button" onClick={() => void refreshStatus(false)}>Try again</button>
 				</p>}
-				{tab === "akun" && <AccountPage status={status} refresh={refreshStatus} />}
+				{tab === "account" && <AccountPage status={status} refresh={refreshStatus} />}
 				{tab === "live" && <LivePage status={status} openWatch={route.watch} />}
 				{tab === "export" && <ExportPage status={status} />}
 				{tab === "leads" && <LeadsPage status={status} refresh={refreshStatus} />}
 				{tab === "filter" && <FiltersPage status={status} />}
-				{tab === "akun-claude" && <ClaudeAccountsPage selectedAccountId={status?.ai.claude.accountId} />}
-				{tab === "pengaturan" && <SettingsPage status={status} onLoggedOut={() => setAuthed(false)} refresh={refreshStatus} />}
-				{tab === "panduan" && <GuidePage />}
+				{tab === "claude-accounts" && <ClaudeAccountsPage selectedAccountId={status?.ai.claude.accountId} />}
+				{tab === "settings" && <SettingsPage status={status} onLoggedOut={() => setAuthed(false)} refresh={refreshStatus} />}
+				{tab === "guide" && <GuidePage />}
 			</main>
 		</div>
 	);

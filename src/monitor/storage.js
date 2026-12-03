@@ -5,8 +5,8 @@
 //   pause  free space < pauseFreeBytes, or the database > maxDbBytes: messages of UNWATCHED server channels are not
 //          stored any more (DMs, group DMs and watched channels still are)
 //   stop   free space < stopFreeBytes: nothing new is stored
-// Live messages that are not stored still reach the Live feed ("tidak disimpan"). Every change of state is a
-// health_event row and a websocket push; the Akun page shows the numbers and the state.
+// Live messages that are not stored still reach the Live feed ("not stored"). Every change of state is a
+// health_event row and a websocket push; the Account page shows the numbers and the state.
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import config from "../config.js";
@@ -100,7 +100,7 @@ export class StorageGuard extends EventEmitter {
     return this.snapshot();
   }
 
-  /** The numbers, read again when older than maxAgeMs (the Akun page asks; the timer keeps the decision current). */
+  /** The numbers, read again when older than maxAgeMs (the Account page asks; the timer keeps the decision current). */
   async fresh(maxAgeMs = 10_000) {
     const at = this.snapshotData?.at ? Date.parse(this.snapshotData.at) : 0;
     if (Date.now() - at > maxAgeMs) return this.check();

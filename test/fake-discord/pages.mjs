@@ -123,7 +123,7 @@ const LOGIN_BODY = `<h1 class="at">Welcome back!</h1>
 <div id="captcha" hidden>
   <h2 class="at">Wait! Are you human?</h2>
   <div class="at" id="captcha-box" role="checkbox" aria-checked="false" tabindex="0">
-    <span class="tick"></span>Saya bukan robot
+    <span class="tick"></span>I am not a robot
   </div>
 </div>
 <!--SCRIPT-->`;

@@ -255,7 +255,7 @@ async function main() {
   await page.getByRole("heading", { name: "Wait! Are you human?", exact: true }).waitFor({ timeout: 5000 });
   const box = await centreOf("#captcha-box");
   assert(Math.abs(box.x - 0.5) < 0.005 && Math.abs(box.y - 0.7) < 0.005, "captcha box centred at (0.5, 0.7)");
-  eq((await page.locator("#captcha-box").textContent()).trim(), "Saya bukan robot", "captcha box text");
+  eq((await page.locator("#captcha-box").textContent()).trim(), "I am not a robot", "captcha box text");
   await clickAt(0.5, 0.7);
   await page.waitForURL(/\/channels\/@me$/, { timeout: 10_000 });
   const token = JSON.parse(await page.evaluate(() => localStorage.getItem("token")));
@@ -308,10 +308,10 @@ async function main() {
 
   // 5. ------------------------------------------------------------------------------------------ live delivery
   step = 5;
-  const mGeneral = control.message({ channelId: ids.chGeneral, content: "selfcheck: halo #general" });
+  const mGeneral = control.message({ channelId: ids.chGeneral, content: "selfcheck: hello #general" });
   const gotGeneral = await got("#general MESSAGE_CREATE", created(mGeneral.id));
   eq(gotGeneral.msg.d.guild_id, ids.guildSmall, "MESSAGE_CREATE guild_id");
-  const mDm = control.message({ channelId: ids.dmLong, content: "selfcheck: halo DM" });
+  const mDm = control.message({ channelId: ids.dmLong, content: "selfcheck: hello DM" });
   await got("DM MESSAGE_CREATE", created(mDm.id));
   const mBig1 = control.message({ channelId: ids.chLargeChat, content: "selfcheck: big server, not subscribed" });
   const announces = (m) =>

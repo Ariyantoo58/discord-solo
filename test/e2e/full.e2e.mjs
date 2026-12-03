@@ -1,7 +1,7 @@
 // The real-browser end-to-end run: our app (child process, its own throwaway DB) + the fake Discord + the AI stub,
 // driven through the web UI with a real Chrome, exactly as the owner would use it. Every step prints PASS / FAIL.
 // 0.3.0 adds the CEO's three requirements: every incoming message live (an unwatched channel, a big server without a
-// watched channel, an unknown thread, an edit Solo never had), "Export semua" with the DM list = the Direct Messages
+// watched channel, an unknown thread, an edit Solo never had), "Export all" with the DM list = the Direct Messages
 // panel, and AI on DMs + custom AI filters.
 // Usage: node test/e2e/full.e2e.mjs        (writes screenshots to the deploy folder's screens/)
 
@@ -193,27 +193,27 @@ async function main() {
 
   await check.step("live feed: a DM arrives", async () => {
     const tag = `dm-live-${crypto.randomBytes(3).toString("hex")}`;
-    await control(fake.origin, "message", { channelId: ids.dmLong, content: `Halo ${tag}` });
+    await control(fake.origin, "message", { channelId: ids.dmLong, content: `Hello ${tag}` });
     await waitFor(async () => (await feedHas(tag)) > 0, { label: "DM in feed" });
   });
 
-  await check.step("R1: an UNWATCHED channel's message shows up live (store-all); 'Dipantau saja' hides it and shows the watched one", async () => {
+  await check.step("R1: an UNWATCHED channel's message shows up live (store-all); 'Watched only' hides it and shows the watched one", async () => {
     const unwatched = `unwatched-${crypto.randomBytes(3).toString("hex")}`;
     const watched = `watched-${crypto.randomBytes(3).toString("hex")}`;
-    await control(fake.origin, "message", { channelId: ids.chGeneral, content: `halo semua ${unwatched}` });
+    await control(fake.origin, "message", { channelId: ids.chGeneral, content: `hello everyone ${unwatched}` });
     await control(fake.origin, "message", { channelId: ids.chJobs, content: `Hiring: need a Unity developer for a mobile game, paid $500 ${watched}` });
     await waitFor(async () => (await feedHas(unwatched)) > 0 && (await feedHas(watched)) > 0, { label: "both posts in the feed" });
     await shot(page, "06-live-feed");
     await page.click('[data-testid="feed-kind-watched"]');
-    await waitFor(async () => (await feedHas(unwatched)) === 0 && (await feedHas(watched)) > 0, { label: "'dipantau saja' view" });
+    await waitFor(async () => (await feedHas(unwatched)) === 0 && (await feedHas(watched)) > 0, { label: "'watched only' view" });
     await page.click('[data-testid="feed-kind-all"]');
     await waitFor(async () => (await feedHas(unwatched)) > 0, { label: "back to everything" });
-    return "unwatched #general shown live, hidden in 'Dipantau saja'";
+    return "unwatched #general shown live, hidden in 'Watched only'";
   });
 
   await check.step("R1: the feed filters by server and channel", async () => {
     const tag = `tiny-${crypto.randomBytes(3).toString("hex")}`;
-    await control(fake.origin, "message", { channelId: ids.chTiny, content: `dari server kecil ${tag}` });
+    await control(fake.origin, "message", { channelId: ids.chTiny, content: `from the small server ${tag}` });
     await waitFor(async () => (await feedHas(tag)) > 0, { label: "Tiny post" });
     await page.selectOption('[data-testid="feed-guild"]', ids.guildSmall);
     await waitFor(async () => (await feedHas(tag)) === 0, { label: "server filter hides another server" });
@@ -239,11 +239,11 @@ async function main() {
   });
 
   await check.step("R1: a big server with NO watched channel is opened too, the tab goes back to the DM home, its messages stream; a merely 'large' server is not opened", async () => {
-    await waitFor(async () => ((await control(fake.origin, "state")).op37?.[ids.guildMega] || 0) > 0, { label: "op 37 for Mega Komunitas", timeoutMs: 45_000 });
+    await waitFor(async () => ((await control(fake.origin, "state")).op37?.[ids.guildMega] || 0) > 0, { label: "op 37 for Mega Community", timeoutMs: 45_000 });
     await waitFor(async () => (await api("/status")).connection.browser.realtimePath === "/channels/@me", { label: "back on the DM home", timeoutMs: 20_000 });
     const tag = `mega-${crypto.randomBytes(3).toString("hex")}`;
-    await control(fake.origin, "message", { channelId: ids.chMegaChat, content: `ramai di server besar ${tag}` });
-    await waitFor(async () => (await feedHas(tag)) > 0, { label: "Mega Komunitas post in feed" });
+    await control(fake.origin, "message", { channelId: ids.chMegaChat, content: `active chat in a large server ${tag}` });
+    await waitFor(async () => (await feedHas(tag)) > 0, { label: "Mega Community post in feed" });
     const st = await control(fake.origin, "state");
     if ((st.op37?.[ids.guildMid] || 0) > 0) throw new Error("the 5,000-member 'large' server was clicked");
     const mid = `mid-${crypto.randomBytes(3).toString("hex")}`;
@@ -256,7 +256,7 @@ async function main() {
   await check.step("R1: a reply in a thread Solo never saw shows up under its watched parent", async () => {
     const { thread } = await control(fake.origin, "thread", { parentId: ids.chJobs, name: "thread tak dikenal", content: "starter", silent: true });
     const tag = `thread-reply-${crypto.randomBytes(3).toString("hex")}`;
-    await control(fake.origin, "message", { channelId: thread.id, content: `balasan ${tag}` });
+    await control(fake.origin, "message", { channelId: thread.id, content: `reply ${tag}` });
     await waitFor(async () => (await feedHas(tag)) > 0, { label: "thread reply in feed" });
     const item = page.locator('[data-testid="feed-item"]', { hasText: tag });
     await waitFor(async () => (await item.getAttribute("data-watched")) === "1" && (await item.textContent()).includes("#jobs › thread tak dikenal"), {
@@ -266,14 +266,14 @@ async function main() {
   });
 
   await check.step("R1: an edit of a message Solo never had shows as edited, also after a reload", async () => {
-    const posted = await control(fake.origin, "message", { channelId: ids.chGeneral, content: "ditulis waktu Solo tidak ada", silent: true });
+    const posted = await control(fake.origin, "message", { channelId: ids.chGeneral, content: "posted while Solo was away", silent: true });
     const tag = `edited-${crypto.randomBytes(3).toString("hex")}`;
-    await control(fake.origin, "update", { channelId: ids.chGeneral, messageId: posted.id, content: `sudah diedit ${tag}` });
+    await control(fake.origin, "update", { channelId: ids.chGeneral, messageId: posted.id, content: `edited ${tag}` });
     await waitFor(async () => (await feedHas(tag)) > 0, { label: "edited message in feed" });
     await page.reload();
     await page.waitForSelector('[data-testid="feed"]');
     const item = page.locator('[data-testid="feed-item"]', { hasText: tag });
-    await waitFor(async () => (await item.count()) > 0 && (await item.locator('[data-testid="tag-edited"]').count()) > 0, { label: "'diedit' after a reload" });
+    await waitFor(async () => (await item.count()) > 0 && (await item.locator('[data-testid="tag-edited"]').count()) > 0, { label: "the edited label after a reload" });
   });
 
   await check.step("REVIEW: an edit right after its message (still in the Live page's 300 ms batch) shows the edited text", async () => {
@@ -282,13 +282,13 @@ async function main() {
     const tags = [];
     for (let i = 0; i < 3; i += 1) {
       const tag = crypto.randomBytes(3).toString("hex");
-      const posted = await control(fake.origin, "message", { channelId: ids.chGeneral, content: `sebelum edit ${tag}` });
-      await control(fake.origin, "update", { channelId: ids.chGeneral, messageId: posted.id, content: `sesudah edit ${tag}` });
+      const posted = await control(fake.origin, "message", { channelId: ids.chGeneral, content: `before the edit ${tag}` });
+      await control(fake.origin, "update", { channelId: ids.chGeneral, messageId: posted.id, content: `after the edit ${tag}` });
       tags.push(tag);
     }
-    for (const tag of tags) await waitFor(async () => (await feedHas(`sesudah edit ${tag}`)) > 0, { label: `edited text ${tag} in the feed`, timeoutMs: 10_000 });
+    for (const tag of tags) await waitFor(async () => (await feedHas(`after the edit ${tag}`)) > 0, { label: `edited text ${tag} in the feed`, timeoutMs: 10_000 });
     const stale = [];
-    for (const tag of tags) if ((await feedHas(`sebelum edit ${tag}`)) > 0) stale.push(tag);
+    for (const tag of tags) if ((await feedHas(`before the edit ${tag}`)) > 0) stale.push(tag);
     if (stale.length) throw new Error(`the feed still shows the text before the edit: ${stale.join(", ")}`);
     return "3 of 3 edits shown";
   });
@@ -345,11 +345,11 @@ async function main() {
   await check.step("R3: a custom AI filter (made in the UI, assigned to #general) catches a matching message; shown with its name; marked handled", async () => {
     await page.goto(`${app.base}/#/filter`);
     await page.getByTestId("btn-new-filter").click();
-    await page.fill('[data-testid="filter-form-new"] [data-testid="filter-name"]', "Minta harga");
-    await page.fill('[data-testid="filter-form-new"] [data-testid="filter-instruction"]', "pesan yang minta harga atau penawaran");
+    await page.fill('[data-testid="filter-form-new"] [data-testid="filter-name"]', "Price requests");
+    await page.fill('[data-testid="filter-form-new"] [data-testid="filter-instruction"]', "price or quote");
     await page.click('[data-testid="filter-form-new"] [data-testid="filter-save"]');
-    await waitFor(async () => (await api("/ai-filters")).some((f) => f.name === "Minta harga"), { label: "filter saved" });
-    const filter = (await api("/ai-filters")).find((f) => f.name === "Minta harga");
+    await waitFor(async () => (await api("/ai-filters")).some((f) => f.name === "Price requests"), { label: "filter saved" });
+    const filter = (await api("/ai-filters")).find((f) => f.name === "Price requests");
     await page.goto(`${app.base}/#/live`);
     await page.click('[data-testid="btn-watch"]');
     await page.waitForSelector('[data-testid="watch-picker"]');
@@ -358,13 +358,13 @@ async function main() {
     await page.check(`[data-testid="filter-${filter.id}-${ids.chGeneral}"]`);
     await page.click('[data-testid="watch-save"]');
     await waitFor(async () => (await api("/watch")).find((w) => w.channelId === ids.chGeneral)?.filters?.includes(filter.id), { label: "filter assigned" });
-    const tag = `harga-${crypto.randomBytes(3).toString("hex")}`;
-    await control(fake.origin, "message", { channelId: ids.chGeneral, authorId: ids.userB, content: `Berapa harga untuk bikin game mobile kecil? ${tag}` });
-    await control(fake.origin, "message", { channelId: ids.chGeneral, authorId: ids.userB, content: "cuma mau bilang halo" });
+    const tag = `price-${crypto.randomBytes(3).toString("hex")}`;
+    await control(fake.origin, "message", { channelId: ids.chGeneral, authorId: ids.userB, content: `What price would you charge to build a small mobile game? ${tag}` });
+    await control(fake.origin, "message", { channelId: ids.chGeneral, authorId: ids.userB, content: "just saying hello" });
     await page.goto(`${app.base}/#/filter`);
     const hit = page.locator('[data-testid="filter-hit"]', { hasText: tag });
     await waitFor(async () => (await hit.count()) > 0, { label: "filter hit shown", timeoutMs: 30_000 });
-    if ((await hit.locator('[data-testid="filter-hit-name"]').textContent()).trim() !== "Minta harga") throw new Error("the hit does not name its filter");
+    if ((await hit.locator('[data-testid="filter-hit-name"]').textContent()).trim() !== "Price requests") throw new Error("the hit does not name its filter");
     await shot(page, "07c-filter-hit");
     await hit.locator('[data-testid="hit-handled"]').click();
     await waitFor(async () => (await hit.textContent()).includes("handled"), { label: "handled chip" });
@@ -376,7 +376,7 @@ async function main() {
 
   await check.step("servers lost: a kick from a server shows on the account page", async () => {
     await control(fake.origin, "guild-remove", { guildId: ids.guildTiny });
-    await page.goto(`${app.base}/#/akun`);
+    await page.goto(`${app.base}/#/account`);
     await waitFor(async () => (await page.locator('[data-testid="lost-guilds"]').count()) > 0, { label: "lost list", timeoutMs: 20_000 });
     await page.waitForSelector('[data-testid="storage-card"]');
     await page.waitForSelector('[data-testid="monitor-card"]');
@@ -385,7 +385,7 @@ async function main() {
 
   // ---------- the Direct Messages panel ----------
   await check.step("R2: a DM closed on another device while Solo was stopped is closed after the next start (fresh READY + supplemental)", async () => {
-    await page.goto(`${app.base}/#/akun`);
+    await page.goto(`${app.base}/#/account`);
     await page.click('[data-testid="btn-stop"]');
     await page.waitForSelector('[data-testid="conn-pill"][data-state="stopped"]', { timeout: 30_000 });
     await control(fake.origin, "dm-close", { channelId: ids.dmBot, silent: true });
@@ -399,7 +399,7 @@ async function main() {
   // ---------- export ----------
   let job;
   let panelNow;
-  await check.step("R2: 'Export semua': one button, one plain confirm with an honest estimate, a background job with progress, download", async () => {
+  await check.step("R2: 'Export all': one button, one plain confirm with an honest estimate, a background job with progress, download", async () => {
     await coolDown();
     panelNow = (await control(fake.origin, "dm-panel")).map((d) => d.id).sort();
     await page.goto(`${app.base}/#/export`);
@@ -581,7 +581,7 @@ async function main() {
     try {
       for (const [width, height] of [[320, 568], [390, 844]]) {
         await phone.setViewportSize({ width, height });
-        for (const tab of ["akun", "live", "export", "leads", "filter", "akun-claude", "pengaturan", "panduan"]) {
+        for (const tab of ["account", "live", "export", "leads", "filter", "claude-accounts", "settings", "guide"]) {
           await phone.goto(`${app.base}/#/${tab}`);
           await phone.locator(`nav a[href="#/${tab}"][aria-current="page"]`).waitFor({ state: "attached" });
           await phone.locator("main .card").first().waitFor();
@@ -599,15 +599,15 @@ async function main() {
   });
 
   // ---------- Discord session expiry + app logout ----------
-  await check.step("Discord session expired -> 'Perlu login ulang'", async () => {
+  await check.step("Discord session expired -> 'Sign-in required'", async () => {
     await control(fake.origin, "expire");
-    await page.goto(`${app.base}/#/akun`);
+    await page.goto(`${app.base}/#/account`);
     await page.waitForSelector('[data-testid="conn-pill"][data-state="login_required"]', { timeout: 60_000 });
     await shot(page, "14-login-required");
   });
 
   await check.step("app logout ends the session", async () => {
-    await page.goto(`${app.base}/#/pengaturan`);
+    await page.goto(`${app.base}/#/settings`);
     await page.click('[data-testid="btn-logout"]');
     await page.waitForSelector('input[name="username"]');
     const r = await page.request.fetch(`${app.base}/api/status`);

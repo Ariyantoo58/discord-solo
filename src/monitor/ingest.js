@@ -431,7 +431,7 @@ export class Ingest extends EventEmitter {
     const decision = await this._decide(m);
     if (unknownGuildChannel && !resolved) {
       // A thread (or channel) Solo never saw: its parent is looked up with ONE paced read (monitor), then this
-      // message is decided again (watched parent -> leads / AI filters, "dipantau saja", names in the feed).
+      // message is decided again (watched parent -> leads / AI filters, "watched only", names in the feed).
       this.counters.unknownChannels += 1;
       this.emit("channel.unknown", { channelId, guildId: String(m.guild_id) });
       if (!decision.store) {
@@ -564,7 +564,7 @@ export class Ingest extends EventEmitter {
       embeds: (m.embeds || []).length,
       forwarded: Array.isArray(m.message_snapshots) && m.message_snapshots.length > 0,
       createdAt: m.timestamp || null,
-      // R1: the edit time is part of every row, so "diedit" survives a reload
+      // R1: the edit time is part of every row, so the edited label survives a reload
       editedAt: m.edited_timestamp || null,
       self: Boolean(this.selfId && m.author?.id && String(m.author.id) === this.selfId),
     };

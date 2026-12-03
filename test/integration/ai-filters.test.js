@@ -93,31 +93,32 @@ describe("R3: custom AI filters", () => {
   it("REGRESSION: create a filter, assign it to a channel and a DM, matching messages show with the filter's name; handled / ignored", async () => {
     h = await startHarness({ fake, token, appOptions: { catcherOptions, bigServerOptions: { timings: NO_BIG } } });
     await h.connect();
-    const created = await h.http("/ai-filters", { method: "POST", body: { name: "Minta harga", instruction: "pesan yang minta harga atau penawaran" } });
+    const created = await h.http("/ai-filters", { method: "POST", body: { name: "Price requests", instruction: "price or quote" } });
     expect(created.status).toBe(200);
     const filter = created.json;
-    expect(filter).toMatchObject({ name: "Minta harga", enabled: true });
+    expect(filter).toMatchObject({ name: "Price requests", enabled: true });
     expect((await h.http("/ai-filters", { method: "POST", body: { name: "", instruction: "x" } })).status).toBe(400);
     const watch = await h.http("/watch", {
       method: "PUT",
       body: { items: [{ channelId: ids.chGeneral, filters: [filter.id] }, { channelId: ids.dmB, filters: [filter.id] }] },
     });
     expect(watch.json.find((w) => w.channelId === ids.chGeneral).filters).toEqual([filter.id]);
-    const ask = await post(ids.chGeneral, "Berapa harga untuk bikin game mobile kecil?", "userA");
-    const chat = await post(ids.chGeneral, "halo semua, apa kabar", "userA");
-    const dmAsk = await post(ids.dmB, "Boleh minta penawaran buat porting game?", "userB");
-    await post(ids.chJobs, "Berapa harga untuk bikin game?", "userA"); // not assigned: never judged
+    const ask = await post(ids.chGeneral, "What price would you charge to build a small mobile game?", "userA");
+    const chat = await post(ids.chGeneral, "hello everyone, how are you", "userA");
+    const dmAsk = await post(ids.dmB, "Can I get a quote for porting a game?", "userB");
+    await post(ids.chJobs, "What price would you charge to build a game?", "userA"); // not assigned: never judged
     await settle();
     const matched = (await h.http("/filter-hits?view=matched")).json;
     expect(matched.items.map((i) => i.message_id).sort()).toEqual([ask.id, dmAsk.id].sort());
-    expect(matched.items.every((i) => i.filter_name === "Minta harga" && i.reason)).toBe(true);
+    expect(matched.items.every((i) => i.filter_name === "Price requests" && i.reason)).toBe(true);
     expect(matched.items.find((i) => i.message_id === dmAsk.id).url).toBe(`https://discord.com/channels/@me/${ids.dmB}/${dmAsk.id}`);
     const unmatched = (await h.http("/filter-hits?view=unmatched")).json;
     expect(unmatched.items.map((i) => i.message_id)).toEqual([chat.id]);
     // the same AI path: strict JSON schema, the owner's instruction in the system message, the post as contract-v2 data
     const call = ai.calls.at(-1).payload;
     expect(call.response_format).toMatchObject({ type: "json_schema", json_schema: { name: "custom_filter", strict: true } });
-    expect(call.messages[0].content).toContain("pesan yang minta harga atau penawaran");
+    expect(call.messages[0].content).toContain("price or quote");
+    expect(call.messages[0].content).toContain("Write the reason in English regardless of the language of the message or the filter instruction.");
     expect(call.messages[1].content).toMatch(/^source: discord\nserver: /);
     // marked like leads
     const hit = matched.items.find((i) => i.message_id === ask.id);
@@ -128,7 +129,7 @@ describe("R3: custom AI filters", () => {
     // off = nothing new is judged; deleted = its assignments go with it
     await h.http(`/ai-filters/${filter.id}`, { method: "PUT", body: { enabled: false } });
     const calls = ai.calls.length;
-    await post(ids.chGeneral, "minta harga lagi dong", "userA");
+    await post(ids.chGeneral, "Could I get the price again?", "userA");
     await settle();
     expect(ai.calls.length).toBe(calls);
     expect((await h.http(`/ai-filters/${filter.id}`, { method: "DELETE" })).status).toBe(200);
@@ -139,9 +140,9 @@ describe("R3: custom AI filters", () => {
     await q("DELETE FROM ai_call");
     h = await startHarness({ fake, token, appOptions: { catcherOptions: { ...catcherOptions, caps: { perHour: 3, perDay: 100 } }, bigServerOptions: { timings: NO_BIG } } });
     await h.connect();
-    const filter = (await h.http("/ai-filters", { method: "POST", body: { name: "Harga", instruction: "pesan yang minta harga" } })).json;
+    const filter = (await h.http("/ai-filters", { method: "POST", body: { name: "Prices", instruction: "price" } })).json;
     await h.http("/watch", { method: "PUT", body: { items: [{ channelId: ids.chJobs, leads: true, filters: [filter.id] }] } });
-    for (let i = 0; i < 3; i += 1) await post(ids.chJobs, `Hiring a Unity dev, berapa harga? paid $${300 + i}`, "userA");
+    for (let i = 0; i < 3; i += 1) await post(ids.chJobs, `Hiring a Unity dev, what is the price? paid $${300 + i}`, "userA");
     await settle();
     const { rows } = await q("SELECT count(*)::int AS n, count(lead_id)::int AS leads, count(filter_hit_id)::int AS hits FROM ai_call");
     expect(rows[0].n).toBe(3);
@@ -158,10 +159,10 @@ describe("R3: custom AI filters", () => {
     await q("DELETE FROM ai_call");
     h = await startHarness({ fake, token, appOptions: { catcherOptions, bigServerOptions: { timings: NO_BIG } } });
     await h.connect();
-    const filter = (await h.http("/ai-filters", { method: "POST", body: { name: "Penawaran", instruction: "pesan yang minta penawaran" } })).json;
+    const filter = (await h.http("/ai-filters", { method: "POST", body: { name: "Quotes", instruction: "quote" } })).json;
     await h.http("/watch", { method: "PUT", body: { items: [{ channelId: ids.chDev, filters: [filter.id] }] } });
     ai.setMode("fail503");
-    const record = await post(ids.chDev, "minta penawaran untuk 20 sprite karakter", "userA");
+    const record = await post(ids.chDev, "Could I get a quote for 20 character sprites?", "userA");
     await settle(5);
     expect((await q("SELECT 1 FROM message WHERE id = $1", [record.id])).rows).toHaveLength(1);
     const waiting = (await q("SELECT state, error_code, attempts FROM filter_hit WHERE message_id = $1", [record.id])).rows[0];
@@ -180,8 +181,8 @@ describe("R3: custom AI filters", () => {
     await q("DELETE FROM ai_call");
     h = await startHarness({ fake, token, appOptions: { catcherOptions, bigServerOptions: { timings: NO_BIG } } });
     await h.connect();
-    const first = await h.http("/claude/accounts", { method: "POST", body: { label: "Akun pertama" } });
-    const selected = await h.http("/claude/accounts", { method: "POST", body: { label: "Akun terpilih" } });
+    const first = await h.http("/claude/accounts", { method: "POST", body: { label: "First account" } });
+    const selected = await h.http("/claude/accounts", { method: "POST", body: { label: "Selected account" } });
     const select = () => h.http("/settings/ai", { method: "PUT", body: { mode: "claude", claudeAccountId: selected.json.id } });
     expect((await h.http("/settings/ai", { method: "PUT", body: { mode: "office" } })).json.error).toBe("claude_only");
     expect((await h.http("/settings/ai", { method: "PUT", body: { mode: "own", own: { baseUrl: ai.url } } })).json.error).toBe("claude_only");
@@ -190,12 +191,12 @@ describe("R3: custom AI filters", () => {
     expect((await select()).json).toMatchObject({ mode: "claude", claude: { configured: true, accountId: selected.json.id } });
     vi.mocked(claudeCompletion).mockResolvedValue({
       model: "claude-fixture",
-      choices: [{ message: { content: '{"match":true,"reason":"Meminta penawaran."}' } }],
+      choices: [{ message: { content: '{"match":true,"reason":"Requests a quote."}' } }],
     });
-    const filter = (await h.http("/ai-filters", { method: "POST", body: { name: "Penawaran Claude", instruction: "pesan yang minta penawaran" } })).json;
+    const filter = (await h.http("/ai-filters", { method: "POST", body: { name: "Claude quotes", instruction: "quote" } })).json;
     await h.http("/watch", { method: "PUT", body: { items: [{ channelId: ids.chDev, filters: [filter.id] }] } });
     const calls = ai.calls.length;
-    const record = await post(ids.chDev, "Boleh minta penawaran untuk 17 sprite baru?", "userA");
+    const record = await post(ids.chDev, "Can I get a quote for 17 new sprites?", "userA");
     const hit = await waitUntil(async () => {
       await h.app.catcher.process();
       const { items } = (await h.http("/filter-hits?view=matched")).json;
@@ -206,7 +207,7 @@ describe("R3: custom AI filters", () => {
       selected.json.id,
       expect.objectContaining({
         response_format: expect.objectContaining({ type: "json_schema" }),
-        messages: [expect.objectContaining({ role: "system" }), expect.objectContaining({ content: expect.stringContaining("17 sprite baru") })],
+        messages: [expect.objectContaining({ role: "system" }), expect.objectContaining({ content: expect.stringContaining("17 new sprites") })],
       }),
       expect.anything()
     );

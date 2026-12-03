@@ -8,7 +8,7 @@ export function GuidePage() {
 				<ol className="guide-steps">
 					<li>
 						<strong>Connect Discord.</strong>{" In "}
-						<a href="#/akun">Account</a>
+						<a href="#/account">Account</a>
 						, select Connect Discord account and sign in through Solo's Chrome session. Use Sign in again if your session expires.
 					</li>
 					<li>
@@ -25,9 +25,9 @@ export function GuidePage() {
 					<li>
 						<strong>Enable AI (optional).</strong>
 						{" Install Claude Code where Solo runs and sign in under "}
-						<a href="#/akun-claude">Claude Accounts</a>
+						<a href="#/claude-accounts">Claude Accounts</a>
 						{". Choose and save the profile under "}
-						<a href="#/pengaturan">Settings</a>{" → AI service. In "}
+						<a href="#/settings">Settings</a>{" → AI service. In "}
 						<a href="#/live?watch=1">Manage watched conversations</a>
 						, select a conversation, enable Leads or a saved filter, then save.
 					</li>
@@ -37,7 +37,7 @@ export function GuidePage() {
 				<SectionHeading icon="settings" title={"Features"} />
 				<dl className="guide-features">
 					<div>
-						<dt><a href="#/akun">Account</a></dt>
+						<dt><a href="#/account">Account</a></dt>
 						<dd>Check connection and storage, reconnect Discord, or start and stop monitoring.</dd>
 					</div>
 					<div>
@@ -57,11 +57,11 @@ export function GuidePage() {
 						<dd>Use Create filter to write a rule, assign it to conversations, and review matching new messages in Filter results.</dd>
 					</div>
 					<div>
-						<dt><a href="#/akun-claude">Claude Accounts</a></dt>
+						<dt><a href="#/claude-accounts">Claude Accounts</a></dt>
 						<dd>Add Claude profiles, check sign-in status, or sign in again when needed.</dd>
 					</div>
 					<div>
-						<dt><a href="#/pengaturan">Settings</a></dt>
+						<dt><a href="#/settings">Settings</a></dt>
 						<dd>Select the Claude profile for AI, configure large-server monitoring, or change your Solo password.</dd>
 					</div>
 				</dl>

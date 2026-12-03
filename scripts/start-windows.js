@@ -10,7 +10,7 @@ process.chdir(root);
 const dashboard = "http://127.0.0.1:18610";
 const existing = await fetch(`${dashboard}/api/auth/state`, { signal: AbortSignal.timeout(1_500) }).catch(() => null);
 if (existing) {
-  console.log(`Port dashboard sudah digunakan. Periksa ${dashboard} sebelum menjalankan Solo lagi.`);
+  console.log(`Solo's dashboard port is already in use. Check ${dashboard} before starting another instance.`);
   process.exit(0);
 }
 
