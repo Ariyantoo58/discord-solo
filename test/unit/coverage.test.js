@@ -48,6 +48,26 @@ describe("R1 / R2: one set of Discord read caps for the export and the live moni
     expect(r.budgetUsage().hour).toBe(10);
   });
 
+  it("charges browser-initiated history reads to the selected budget", async () => {
+    const r = reader({ perHour: 10, perDay: 100, reserveHour: 3, monitorHour: 1 });
+    const path = "/api/v9/channels/1/messages";
+    const send = vi.fn(async () => ok);
+    await r.browserHistoryRequest(path, send, { budget: "monitor" });
+    await expect(r.browserHistoryRequest(path, send, { budget: "monitor" })).rejects.toMatchObject({ code: "read_budget" });
+    await r.browserHistoryRequest(path, send);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(r.budgetUsage()).toMatchObject({ hour: 2, monitor: { hour: 1 } });
+  });
+
+  it.each([[429, "rate_limited"], [503, "server_error"]])("sends one GET when retries are disabled and Discord answers %s", async (status, code) => {
+    const r = reader({ perHour: 10, perDay: 100 });
+    const evaluate = vi.fn(async () => ({ status, text: '{"retry_after":1}', headers: ok.headers }));
+    r.getPage = async () => ({ isClosed: () => false, evaluate });
+    await expect(r.get("/channels/1/messages", { limit: 1 }, { budget: "monitor", retry: false })).rejects.toMatchObject({ code, status });
+    expect(evaluate).toHaveBeenCalledTimes(1);
+    expect(r.budgetUsage().monitor.hour).toBe(1);
+  });
+
   it("REVIEW: caps set at or below the monitor's reserve never stop the export for ever (the reserve is at most half a cap)", async () => {
     const r = reader({ perHour: 50, perDay: 400, reserveHour: 100, reserveDay: 800, monitorHour: 50, monitorDay: 400 });
     expect(r.budgetUsage().exportPerHour).toBe(25);

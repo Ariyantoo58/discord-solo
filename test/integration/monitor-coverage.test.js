@@ -5,6 +5,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { migrate } from "../../src/db/migrate.js";
 import { q } from "../../src/db/pool.js";
+import { ReaderError } from "../../src/engine/reader.js";
 import { startFakeDiscord } from "../fake-discord/index.mjs";
 import { asGateway, captureReady, loginFake, sleep, startHarness, waitUntil } from "./harness.js";
 import { recreateTestDb } from "./test-db.js";
@@ -99,8 +100,17 @@ describe("R1: the catch-up after a disconnect", () => {
 });
 
 describe("new forum post missing its Gateway starter", () => {
-  it("fetches only the starter, sends it to Live, and ignores a late duplicate", async () => {
-    h = await startHarness({ fake, token, appOptions: { bigServerOptions: { timings: NO_BIG } } });
+  it("tries the browser before fetching only the starter, sends it to Live, and ignores a late duplicate", async () => {
+    const attempted = [];
+    h = await startHarness({
+      fake, token, appOptions: {
+        bigServerOptions: { timings: NO_BIG },
+        catchupOptions: { readForumStarter: async ({ threadId }) => {
+          attempted.push(threadId);
+          throw new ReaderError("history_timeout");
+        } },
+      },
+    });
     await h.connect();
     const since = Date.now();
     const { thread, starter } = fake.world.createThread({ parentId: ids.forum, name: "Forum fallback", content: "the actual starter" });
@@ -114,6 +124,7 @@ describe("new forum post missing its Gateway starter", () => {
 
     await h.dispatch("THREAD_CREATE", { ...fake.world.serializeThread(thread), newly_created: true });
     await waitUntil(() => pushed.length > 0, { label: "forum starter published to Live" });
+    expect(attempted).toEqual([thread.id]);
     expect(pushed).toMatchObject([{ id: starter.id, parentId: ids.forum, source: "backfill", content: "the actual starter" }]);
     const reads = fake.control.requests({ since }).filter((r) => r.path === `/api/v9/channels/${thread.id}/messages`);
     expect(reads.map((r) => r.query)).toEqual([{ before: (BigInt(starter.id) + 1n).toString(), limit: "1" }]);
@@ -126,7 +137,14 @@ describe("new forum post missing its Gateway starter", () => {
   });
 
   it("stores an early reply as a reply and finds the actual starter", async () => {
-    h = await startHarness({ fake, token, appOptions: { bigServerOptions: { timings: NO_BIG } } });
+    h = await startHarness({
+      fake, token, appOptions: {
+        bigServerOptions: { timings: NO_BIG },
+        catchupOptions: { readForumStarter: async ({ threadId }) => ({
+          status: "found", pages: 1, message: asGateway(fake, fake.world.findMessage(threadId, threadId)),
+        }) },
+      },
+    });
     await h.connect();
     await h.http("/watch", { method: "PUT", body: { items: [{ channelId: ids.forum, leads: true }] } });
     const { thread, starter } = fake.world.createThread({ parentId: ids.forum, name: "Actual forum title", content: "actual forum post" });
@@ -139,6 +157,75 @@ describe("new forum post missing its Gateway starter", () => {
     const { rows } = await q("SELECT message_id::text, thread_title FROM lead WHERE channel_id = $1", [thread.id]);
     expect(rows).toEqual([{ message_id: starter.id, thread_title: "Actual forum title" }]);
   });
+
+  it("honors browser access errors and rate limits without using the API fallback", async () => {
+    let result = { status: "no_access", pages: 0 };
+    const attempted = new Set();
+    h = await startHarness({
+      fake, token, appOptions: {
+        bigServerOptions: { timings: NO_BIG },
+        catchupOptions: { timings: { idleMs: 200 }, readForumStarter: async ({ threadId }) => {
+          attempted.add(threadId);
+          if (result instanceof Error) throw result;
+          return result;
+        } },
+      },
+    });
+    await h.connect();
+    const since = Date.now();
+    const announce = async (name) => {
+      const { thread } = fake.world.createThread({ parentId: ids.forum, name, content: "starter" });
+      await h.dispatch("THREAD_CREATE", { ...fake.world.serializeThread(thread), newly_created: true });
+      return thread.id;
+    };
+    const denied = await announce("Forum access denied");
+    await waitUntil(async () => (await q("SELECT state FROM catchup_gap WHERE channel_id=$1", [denied])).rows[0]?.state === "no_access");
+    result = new ReaderError("browser_rate_limited", { status: 429 });
+    const throttled = await announce("Forum exceeded rate limit");
+    await waitUntil(() => attempted.has(throttled) && h.app.catchup.stats.lastError === "rate_limited");
+    const [{ state, error }] = (await q("SELECT state, error FROM catchup_gap WHERE channel_id=$1", [throttled])).rows;
+    expect({ state, error }).toEqual({ state: "pending", error: null });
+    const reads = fake.control.requests({ since });
+    expect(reads.some(({ path }) => path.endsWith(`/${denied}/messages`) || path.endsWith(`/${throttled}/messages`))).toBe(false);
+
+    await h.dispatch("MESSAGE_CREATE", asGateway(fake, fake.world.findMessage(throttled, throttled)));
+    await waitUntil(async () => (await q("SELECT state FROM catchup_gap WHERE channel_id=$1", [throttled])).rows[0]?.state === "done");
+  });
+});
+
+it("recovers silent replies from each watched forum without scanning unwatched forums", async () => {
+  h = await startHarness({
+    fake,
+    token,
+    appOptions: { bigServerOptions: { timings: NO_BIG }, catchupOptions: { timings: { idleMs: 100, forumScanMs: 180 } } },
+  });
+  await h.connect();
+  const posts = [];
+  for (const name of ["first-watched-forum", "second-watched-forum", "unwatched-forum"]) {
+    const forum = fake.world.createChannel({ guildId: ids.guildSmall, name, type: 15 });
+    await h.dispatch("CHANNEL_CREATE", fake.world.serializeGuildChannel(forum));
+    const { thread, starter } = fake.world.createThread({ parentId: forum.id, name: "Existing post", content: "starter" });
+    await h.dispatch("THREAD_CREATE", { ...fake.world.serializeThread(thread), newly_created: true, first_message: asGateway(fake, starter) });
+    const reply = fake.world.createMessage({ channelId: thread.id, content: `silent reply in ${name}` });
+    posts.push({ forum, thread, reply });
+  }
+  const watched = posts.slice(0, 2);
+  const since = Date.now();
+  const response = await h.http("/watch", { method: "PUT", body: { items: watched.map(({ forum }) => ({ channelId: forum.id })) } });
+  expect(response.status).toBe(200);
+
+  for (const { forum, thread, reply } of watched) {
+    await waitUntil(async () => (await countIn(thread.id)) === 2, { label: `reply in ${forum.name}` });
+    const feed = (await h.http(`/feed?channelId=${forum.id}&kind=watched`)).json;
+    expect(feed.find((message) => message.id === reply.id)).toMatchObject({ source: "backfill", parentId: forum.id });
+    await h.dispatch("MESSAGE_CREATE", asGateway(fake, reply));
+    expect(await countIn(thread.id)).toBe(2);
+  }
+
+  expect(await countIn(posts[2].thread.id)).toBe(1);
+  const scanned = new Set(fake.control.requests({ since }).map((request) => request.path));
+  for (const { forum } of watched) expect(scanned.has(`/api/v9/channels/${forum.id}/threads/search`)).toBe(true);
+  expect(scanned.has(`/api/v9/channels/${posts[2].forum.id}/threads/search`)).toBe(false);
 });
 
 describe("R1: big servers", () => {

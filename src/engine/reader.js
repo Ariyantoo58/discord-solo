@@ -275,18 +275,18 @@ export class DiscordReader {
   }
 
   /** Queue one GET; resolves { status, data }. 4xx answers resolve too (callers decide); 401 also fires onUnauthorized. */
-  get(path, query = {}, { signal, budget = null } = {}) {
+  get(path, query = {}, { signal, budget = null, retry = true } = {}) {
     const apiPath = buildApiPath(path, query); // validate before queueing
-    return this._enqueue(() => this._request(apiPath, signal, budget));
+    return this._enqueue(() => this._request(apiPath, signal, budget, retry));
   }
 
   /** Account for a GET made by Discord Web. `send` forwards that request and observes its response. */
-  browserHistoryRequest(path, send, { signal } = {}) {
+  browserHistoryRequest(path, send, { signal, budget = "export" } = {}) {
     if (!/^\/api\/v\d+\/channels\/\d{1,25}(?:\/messages)?$/.test(path)) {
       return Promise.reject(new ReaderError("path_not_allowed"));
     }
     return this._enqueue(async () => {
-      await this._reserve(signal, "export");
+      await this._reserve(signal, budget);
       const response = this._inspectResponse(path, await this._sendRead(send));
       if (response.status === 429) {
         throw new ReaderError("browser_rate_limited", { status: 429, detail: new Date(this._blockedUntil).toISOString() });
@@ -349,7 +349,7 @@ export class DiscordReader {
     }
   }
 
-  async _request(apiPath, signal, budget = null) {
+  async _request(apiPath, signal, budget, retry) {
     let attempt = 0;
     for (;;) {
       await this._reserve(signal, budget);
@@ -403,7 +403,7 @@ export class DiscordReader {
         // Page navigating / reloading (gateway recovery) or the fetch aborted: wait and retry.
         attempt += 1;
         this.stats.errors += 1;
-        if (attempt > this.pacing.maxRetries) {
+        if (!retry || attempt > this.pacing.maxRetries) {
           throw new ReaderError("transport_failed", { detail: String(error?.message || error).slice(0, 200) });
         }
         await sleep(Math.min(30_000, 1000 * 2 ** attempt));
@@ -413,13 +413,13 @@ export class DiscordReader {
       const response = this._inspectResponse(apiPath, result);
       const { status } = response;
       if (status === 429) {
-        if (++attempt > this.pacing.maxRetries + 5) throw new ReaderError("rate_limited", { status });
+        if (!retry || ++attempt > this.pacing.maxRetries + 5) throw new ReaderError("rate_limited", { status });
         continue;
       }
       if (status >= 500) {
         attempt += 1;
         this.stats.errors += 1;
-        if (attempt > this.pacing.maxRetries) throw new ReaderError("server_error", { status });
+        if (!retry || attempt > this.pacing.maxRetries) throw new ReaderError("server_error", { status });
         await sleep(Math.min(60_000, 2000 * 2 ** attempt));
         continue;
       }
