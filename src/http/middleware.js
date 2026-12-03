@@ -94,7 +94,7 @@ export function accessHelp(origins = config.publicOrigins) {
 
 export function accessHelpText(origins = config.publicOrigins) {
   const h = accessHelp(origins);
-  return `Buka ${h.open} di browser Dell, atau dari komputer lain lewat SSH tunnel: ${h.tunnel} lalu buka ${h.tunnelOpen} (port harus sama di kedua sisi).`;
+  return `Open ${h.open} on the host computer. From another computer, start an SSH tunnel with ${h.tunnel}, then open ${h.tunnelOpen}. Use the same port at both ends.`;
 }
 
 /** The page shown when the app is opened at an address it does not answer on (B5). Self-contained, no script. */
@@ -102,14 +102,14 @@ export function accessPage(host, origins = config.publicOrigins) {
   const h = accessHelp(origins);
   const list = h.allowedOrigins.map((o) => `<li><code>${escapeHtml(o)}</code></li>`).join("");
   return `<!doctype html>
-<html lang="id">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Discord Solo: buka lewat alamat yang benar</title>
+<title>Access help · Discord Solo</title>
 <style>
   body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: #f4f5f7; color: #1d1f23; }
-  main { max-width: 640px; margin: 8vh auto; padding: 24px; background: #fff; border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+  main { max-width: 640px; margin: 8vh auto; padding: 24px; overflow-wrap: anywhere; background: #fff; border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
   h1 { font-size: 22px; margin: 0 0 12px; }
   code, pre { font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #eef0f3; border-radius: 4px; }
   code { padding: 1px 5px; }
@@ -123,13 +123,13 @@ export function accessPage(host, origins = config.publicOrigins) {
 </head>
 <body>
 <main data-testid="access-help">
-  <h1>Alamat ini tidak dipakai Discord Solo</h1>
-  <p>Kamu membuka app lewat <code>${escapeHtml(host || "(tanpa host)")}</code>. Demi keamanan (app ini memegang sesi Discord), app hanya melayani alamatnya sendiri:</p>
+  <h1>Open Discord Solo at its configured address</h1>
+  <p>You opened Solo at <code>${escapeHtml(host || "(no host)")}</code>. Solo uses these addresses to protect your Discord session.</p>
   <ul>${list}</ul>
-  <p><strong>Di Dell:</strong> buka <a href="${escapeHtml(h.open)}">${escapeHtml(h.open)}</a> di browser Dell.</p>
-  <p><strong>Dari Mac / komputer lain:</strong> buat SSH tunnel dengan port yang <em>sama</em> di kedua sisi, lalu buka <code>${escapeHtml(h.tunnelOpen)}</code>:</p>
+  <p>On the host computer, open <a href="${escapeHtml(h.open)}">${escapeHtml(h.open)}</a>.</p>
+  <p>From another computer, run this SSH tunnel command, then open <code>${escapeHtml(h.tunnelOpen)}</code>. Use the <em>same port</em> at both ends.</p>
   <pre>${escapeHtml(h.tunnel)}</pre>
-  <p class="muted">Ganti &lt;dell&gt; dengan alamat SSH Dell. Port lain (misalnya -L 9000:127.0.0.1:18610) tidak bisa dipakai: port ikut dicek. Tidak ada akses lewat LAN atau internet.</p>
+  <p class="muted">Replace &lt;dell&gt; with the SSH address of the host computer.</p>
 </main>
 </body>
 </html>

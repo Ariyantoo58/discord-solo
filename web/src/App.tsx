@@ -1,26 +1,28 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errorText, onUnauthorized } from "./api";
+import { api, errorMessage, onUnauthorized } from "./api";
 import { BrandMark, Icon, type IconName } from "./components/Ui";
 import { connectionLabel, STATE_TONE } from "./format";
 import { AccountPage } from "./pages/Account";
 import { ClaudeAccountsPage } from "./pages/ClaudeAccounts";
 import { ExportPage } from "./pages/Export";
 import { FiltersPage } from "./pages/Filters";
+import { GuidePage } from "./pages/Guide";
 import { LeadsPage } from "./pages/Leads";
 import { LivePage } from "./pages/Live";
 import { LoginPage } from "./pages/Login";
 import { SettingsPage } from "./pages/Settings";
 import type { Snapshot, Status } from "./types";
 import { socket } from "./ws";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 const TABS = [
-	{ id: "akun", group: "Discord", label: "Akun", title: "Akun Discord", icon: "account", description: "Kelola koneksi Discord dan periksa kondisi pantauan." },
-	{ id: "live", group: "Discord", label: "Live", title: "Pantauan live", icon: "live", description: "Baca pesan terbaru dan pilih percakapan yang ingin dipantau." },
-	{ id: "export", group: "Discord", label: "Export", title: "Export percakapan", icon: "export", description: "Simpan percakapan Discord sebagai arsip ZIP yang bisa dibuka offline." },
-	{ id: "leads", group: "AI", label: "Leads", title: "Leads", icon: "leads", description: "Tinjau peluang dari channel dan DM yang dipantau." },
-	{ id: "filter", group: "AI", label: "Filter AI", title: "Filter AI", icon: "filter", description: "Tandai pesan yang sesuai dengan aturan yang kamu buat." },
-	{ id: "akun-claude", group: "AI", label: "Akun Claude", title: "Akun Claude", icon: "lock", description: "Hubungkan akun Claude dan periksa profil yang dipakai untuk penilaian AI." },
-	{ id: "pengaturan", group: "", label: "Pengaturan", title: "Pengaturan", icon: "settings", description: "Atur layanan AI, pantauan Discord, dan sesi pemilik Solo." },
+	{ id: "akun", group: "Discord", label: "Account", title: "Discord account", icon: "account", description: "Manage your Discord connection and check monitoring status." },
+	{ id: "live", group: "Discord", label: "Live", title: "Live monitoring", icon: "live", description: "Read recent messages and choose conversations to watch." },
+	{ id: "export", group: "Discord", label: "Export", title: "Export conversations", icon: "export", description: "Save Discord conversations as a ZIP archive you can open offline." },
+	{ id: "leads", group: "AI", label: "Leads", title: "Leads", icon: "leads", description: "Review opportunities from watched channels and DMs." },
+	{ id: "filter", group: "AI", label: "AI Filters", title: "AI Filters", icon: "filter", description: "Flag messages that match rules you create." },
+	{ id: "akun-claude", group: "AI", label: "Claude Accounts", title: "Claude Accounts", icon: "lock", description: "Connect Claude accounts and check which profiles are available for AI." },
+	{ id: "pengaturan", group: "", label: "Settings", title: "Settings", icon: "settings", description: "Manage AI, Discord monitoring, and your Solo session." },
+	{ id: "panduan", group: "", label: "Guide", title: "User guide", icon: "guide", description: "" },
 ] as const satisfies readonly { id: string; group: string; label: string; title: string; icon: IconName; description: string }[];
 type TabId = (typeof TABS)[number]["id"];
 
@@ -47,7 +49,7 @@ export function App() {
 			setStatus(await api<Status>("/status", { background }));
 			setStatusError(null);
 		} catch (error) {
-			setStatusError(errorText(error));
+			setStatusError(errorMessage(error));
 		}
 	}, []);
 
@@ -100,15 +102,15 @@ export function App() {
 		};
 	}, [authed, refreshStatus]);
 
-	if (authed === null) return <div className="boot" role="status"><BrandMark />Memuat Discord Solo…</div>;
+	if (authed === null) return <div className="boot" role="status"><BrandMark />Loading Discord Solo…</div>;
 	if (!authed) return <LoginPage onDone={() => setAuthed(true)} />;
 
 	const state = status?.connection.state || "stopped";
 	const serverOffline = Boolean(!wsUp && status);
-	const connectionText = serverOffline ? "Koneksi live offline" : status ? connectionLabel(status.connection) : "Memeriksa koneksi";
+	const connectionText = serverOffline ? "Live connection offline" : status ? connectionLabel(status.connection) : "Checking connection";
 	return (
 		<div className="shell">
-			<a className="skip-link" href="#content" onClick={(event) => { event.preventDefault(); content.current?.focus(); }}>Langsung ke konten</a>
+			<a className="skip-link" href="#content" onClick={(event) => { event.preventDefault(); content.current?.focus(); }}>Skip to content</a>
 			<aside className="sidebar" onKeyDown={(event) => {
 				if (event.key === "Escape" && menuOpen) {
 					setMenuOpen(false);
@@ -118,7 +120,7 @@ export function App() {
 				<div className="sidebar-top">
 					<a className="brand" href="#/akun"><BrandMark /><span>Discord <strong>Solo</strong></span></a>
 					<div className="sidebar-controls">
-						{status?.app.testMode && <span className="tag warn workspace-test">Mode uji</span>}
+						{status?.app.testMode && <span className="tag warn workspace-test">Test mode</span>}
 						<button className="nav-toggle" ref={menuButton} type="button" aria-expanded={menuOpen} aria-controls="workspace-menu" onClick={() => setMenuOpen((open) => !open)}>
 							<Icon name={menuOpen ? "close" : "menu"} /> Menu
 						</button>
@@ -145,16 +147,16 @@ export function App() {
 				<header className="page-heading">
 					<div>
 						<h1>{activeTab.title}</h1>
-						<p>{activeTab.description}</p>
+						{activeTab.description && <p>{activeTab.description}</p>}
 					</div>
-					<a href="#/akun" className={`pill connection-indicator ${serverOffline ? "warn" : STATE_TONE[state] || "idle"}`} aria-label={`Status koneksi: ${connectionText}`} data-testid="conn-pill" data-state={state}>
+					<a href="#/akun" className={`pill connection-indicator ${serverOffline ? "warn" : STATE_TONE[state] || "idle"}`} aria-label={`Connection status: ${connectionText}`} data-testid="conn-pill" data-state={state}>
 						<span className="dot" />
 						{!serverOffline && <span className="connection-service">Discord</span>}
 						{connectionText}
 					</a>
 				</header>
 				{statusError && <p className="notice bad" role="alert">
-					Status Solo gagal dimuat. {statusError} <button className="text-button" type="button" onClick={() => void refreshStatus(false)}>Coba lagi</button>
+					{"Could not load Solo status. "}{statusError} <button className="text-button" type="button" onClick={() => void refreshStatus(false)}>Try again</button>
 				</p>}
 				{tab === "akun" && <AccountPage status={status} refresh={refreshStatus} />}
 				{tab === "live" && <LivePage status={status} openWatch={route.watch} />}
@@ -163,6 +165,7 @@ export function App() {
 				{tab === "filter" && <FiltersPage status={status} />}
 				{tab === "akun-claude" && <ClaudeAccountsPage selectedAccountId={status?.ai.claude.accountId} />}
 				{tab === "pengaturan" && <SettingsPage status={status} onLoggedOut={() => setAuthed(false)} refresh={refreshStatus} />}
+				{tab === "panduan" && <GuidePage />}
 			</main>
 		</div>
 	);

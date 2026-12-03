@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, errorText } from "../api";
+import { api, errorMessage } from "../api";
 import { EmptyState, Icon, SectionHeading } from "../components/Ui";
 import { clock, fmtTime } from "../format";
 import type { Lead, Status } from "../types";
 import { socket } from "../ws";
+import { useCallback, useEffect, useState } from "react";
 
 type View = "approved" | "ember" | "rejected" | "pending" | "failed";
 interface Counts {
@@ -16,28 +16,28 @@ interface Counts {
 }
 
 const VIEWS: [View, string][] = [
-	["approved", "Lolos"],
+	["approved", "Approved"],
 	["ember", "Ember (T4)"],
-	["rejected", "Ditolak"],
-	["pending", "Antrian"],
-	["failed", "Gagal"],
+	["rejected", "Rejected"],
+	["pending", "Queued"],
+	["failed", "Failed"],
 ];
 
 const CODE_TEXT: Record<string, string> = {
-	ai_not_configured: "AI belum tersambung",
-	ai_unreachable: "Layanan AI tidak terjangkau, menunggu",
-	ai_quota: "Kuota AI habis, menunggu kuota",
-	ai_paused: "Layanan AI bermasalah, penilaian dijeda",
-	timeout: "AI kelamaan",
-	rate_limited: "AI dibatasi",
+	ai_not_configured: "AI is disconnected",
+	ai_unreachable: "Waiting for the AI service",
+	ai_quota: "Waiting for the AI quota to reset",
+	ai_paused: "AI review paused after an error",
+	timeout: "AI request timed out",
+	rate_limited: "AI rate limited",
 	http_5xx: "AI error",
-	auth: "Akun Claude perlu login ulang",
-	transport: "AI tidak terjangkau",
-	schema_violation: "Jawaban AI tidak sesuai format",
-	parse_error: "Jawaban AI bukan JSON",
-	empty_reply: "Jawaban AI kosong",
-	filter_missing: "Filter belum ada",
-	filter_invalid: "Filter tidak valid",
+	auth: "Sign in to the Claude account again",
+	transport: "AI service unavailable",
+	schema_violation: "Unexpected AI response format",
+	parse_error: "AI response is not JSON",
+	empty_reply: "Empty AI response",
+	filter_missing: "No filter configured",
+	filter_invalid: "Invalid filter",
 };
 
 function labels(lead: Lead) {
@@ -58,11 +58,11 @@ function LeadCard({ lead, onUpdate }: { lead: Lead; onUpdate: (l: Lead) => void 
 		try {
 			onUpdate(await api<Lead>(`/leads/${lead.id}/status`, { method: "POST", body: { status } }));
 		} catch (e) {
-			setError(errorText(e));
+			setError(errorMessage(e));
 		}
 	};
 	const retry = async () => {
-		await api(`/leads/${lead.id}/retry`, { method: "POST" }).catch((e) => setError(errorText(e)));
+		await api(`/leads/${lead.id}/retry`, { method: "POST" }).catch((e) => setError(errorMessage(e)));
 	};
 	// R3: a DM / group DM lead has no server: "Direct Message · <who wrote it>"
 	const where = lead.guild_id
@@ -82,14 +82,14 @@ function LeadCard({ lead, onUpdate }: { lead: Lead; onUpdate: (l: Lead) => void 
 			</div>
 			<div className="row gap wrap result-tags">
 					{lead.verdict === "approved" && lead.tier && <span className={`tier t${lead.tier}`}>{lead.tier === 4 ? "EMBER" : `T${lead.tier}`}</span>}
-					{lead.verdict === "rejected" && <span className="tag bad">ditolak</span>}
+					{lead.verdict === "rejected" && <span className="tag bad">rejected</span>}
 					{lead.state !== "judged" && <span className="tag">{lead.state === "failed" ? "gagal" : "antri"}</span>}
 					{labels(lead).map((l) => (
 						<span key={l} className="tag warn">
 							{l}
 						</span>
 					))}
-					{lead.status !== "new" && <span className="tag ok">{lead.status === "contacted" ? "sudah dihubungi" : "diabaikan"}</span>}
+					{lead.status !== "new" && <span className="tag ok">{lead.status === "contacted" ? "contacted" : "ignored"}</span>}
 			</div>
 			{lead.reason && <p className="lead-reason">{lead.reason}</p>}
 			{lead.error_code && lead.state !== "judged" && <p className="notice warn small">{CODE_TEXT[lead.error_code] || lead.error_code}</p>}
@@ -97,31 +97,31 @@ function LeadCard({ lead, onUpdate }: { lead: Lead; onUpdate: (l: Lead) => void 
 			{error && <p className="notice bad small">{error}</p>}
 			<div className="row gap wrap result-actions">
 				<button className="btn ghost small" type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-					{open ? "Tutup isi" : "Lihat isi"}
+					{open ? "Hide message" : "View message"}
 				</button>
 				{lead.url && (
 					<a className="btn ghost small" href={lead.url} target="_blank" rel="noopener noreferrer">
-						<Icon name="external" /> Buka di Discord
+						<Icon name="external" />{" Open in Discord"}
 					</a>
 				)}
 				{lead.status !== "contacted" && (
 					<button className="btn small" type="button" onClick={() => setStatus("contacted")} data-testid="lead-contacted">
-						Sudah dihubungi
+						Mark contacted
 					</button>
 				)}
 				{lead.status !== "ignored" && (
 					<button className="btn ghost small" type="button" onClick={() => setStatus("ignored")} data-testid="lead-ignore">
-						Abaikan
+						Ignore
 					</button>
 				)}
 				{lead.status !== "new" && (
 					<button className="btn ghost small" type="button" onClick={() => setStatus("new")}>
-						Kembalikan
+						Restore
 					</button>
 				)}
 				{lead.state === "failed" && (
 					<button className="btn ghost small" type="button" onClick={retry}>
-						Coba lagi
+						Try again
 					</button>
 				)}
 			</div>
@@ -145,7 +145,7 @@ export function LeadsPage({ status, refresh }: { status: Status | null; refresh?
 				setCounts(r.counts);
 				setLoadError(null);
 			} catch (e) {
-				setLoadError(errorText(e));
+				setLoadError(errorMessage(e));
 			}
 		},
 		[view, statusFilter],
@@ -180,49 +180,48 @@ export function LeadsPage({ status, refresh }: { status: Status | null; refresh?
 		<div className="stack">
 			<section className="card">
 				<div className="row between wrap section-toolbar">
-					<SectionHeading icon="leads" title="Kotak masuk leads" />
-					<a href="#/live?watch=1" className="btn"><Icon name="settings" /> Atur sumber leads</a>
+					<SectionHeading icon="leads" title={"Leads inbox"} />
+					<a href="#/live?watch=1" className="btn"><Icon name="settings" />{" Manage lead sources"}</a>
 				</div>
 				{!aiReady && (
 					<p className="notice warn" data-testid="ai-missing">
-						Akun Claude belum siap. Post baru masuk antrean. <a href="#/pengaturan">Periksa akun yang dipakai</a>
+						{"The Claude account is unavailable. New posts will be queued. "}<a href="#/pengaturan">Check the active account</a>
 					</p>
 				)}
 				{quota && (
 					<p className="muted small quota" data-testid="ai-quota">
-						Panggilan AI: {quota.hour.used}/{quota.hour.cap} per jam · {quota.day.used}/{quota.day.cap} per 24 jam
+						{"AI calls: "}{quota.hour.used}/{quota.hour.cap}{" per hour · "}{quota.day.used}/{quota.day.cap}{" per 24 hours"}
 					</p>
 				)}
 				{quota?.capped && (
 					<p className="notice warn" data-testid="ai-capped">
-						Kuota AI tercapai ({quota.cappedBy === "day" ? `${quota.day.used}/${quota.day.cap} per 24 jam` : `${quota.hour.used}/${quota.hour.cap} per jam`}). Penilaian berhenti dulu
-						{quota.resumesAt ? `, lanjut otomatis sekitar ${clock(quota.resumesAt)}` : ""}. Post baru tetap dicatat di Antrian.
+						The AI quota was reached ({quota.cappedBy === "day" ? `${quota.day.used}/${quota.day.cap} per 24 hours` : `${quota.hour.used}/${quota.hour.cap} per hour`}). Review is paused
+						{quota.resumesAt ? `and will resume at about ${clock(quota.resumesAt)}` : ""}. New posts still appear in Queued.
 					</p>
 				)}
 				{breaker && (
 					<p className="notice warn" data-testid="ai-paused">
-						Layanan AI sedang bermasalah ({CODE_TEXT[breaker.code] || breaker.code}). Penilaian dijeda sampai {clock(breaker.until)}, lalu dicoba satu post dulu. Tidak
-						ada percobaan yang hangus.
+						The AI service had a problem ({CODE_TEXT[breaker.code] || breaker.code}{"). Review is paused until "}{clock(breaker.until)}. Solo will then retry one post.
 					</p>
 				)}
 				<div className="row gap wrap list-toolbar">
-					<div className="seg" role="group" aria-label="Tampilan">
+					<div className="seg" role="group" aria-label={"View"}>
 						{VIEWS.map(([v, label]) => (
 							<button key={v} type="button" aria-pressed={view === v} className={view === v ? "active" : ""} onClick={() => setView(v)} data-testid={`view-${v}`}>
 								{label}{counts && <span className="seg-count">{counts[v]}</span>}
 							</button>
 						))}
 					</div>
-					<select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)} aria-label="Status tindak lanjut">
-						<option value="">Semua status</option>
-						<option value="new">Baru</option>
-						<option value="contacted">Sudah dihubungi</option>
-						<option value="ignored">Diabaikan</option>
+					<select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)} aria-label={"Follow-up status"}>
+						<option value="">All statuses</option>
+						<option value="new">New</option>
+						<option value="contacted">Contacted</option>
+						<option value="ignored">Ignored</option>
 					</select>
 				</div>
-				{loadError && <p className="notice bad" role="alert">{loadError} <button className="text-button" type="button" onClick={() => void load()}>Coba lagi</button></p>}
+				{loadError && <p className="notice bad" role="alert">{loadError} <button className="text-button" type="button" onClick={() => void load()}>Try again</button></p>}
 				{items.length === 0 ? (
-					!loadError && (counts ? <EmptyState icon="leads" title="Belum ada leads di tampilan ini">Centang Leads pada channel atau DM yang ingin dinilai.</EmptyState> : <p className="muted" role="status">Memuat leads…</p>)
+					!loadError && (counts ? <EmptyState icon="leads" title={"No leads in this view"}>Enable Leads for the channels or DMs you want Claude to review.</EmptyState> : <p className="muted" role="status">Loading leads…</p>)
 				) : (
 					<ul className="leads" data-testid="leads">
 						{items.map((l) => (
@@ -232,8 +231,8 @@ export function LeadsPage({ status, refresh }: { status: Status | null; refresh?
 				)}
 				{status?.leadFilter.version && (
 					<details className="technical-details">
-						<summary>Detail filter lead</summary>
-						<p className="muted small">Versi {status.leadFilter.version} · {status.leadFilter.model} · tingkat penalaran {status.leadFilter.effort}</p>
+						<summary>Leads filter details</summary>
+						<p className="muted small">{"Version "}{status.leadFilter.version} · {status.leadFilter.model}{" · reasoning effort "}{status.leadFilter.effort}</p>
 					</details>
 				)}
 			</section>

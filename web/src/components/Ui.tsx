@@ -8,6 +8,7 @@ const paths = {
 	leads: "M4 7h16v13H4z M9 7V4h6v3 M4 12a20 20 0 0 0 16 0 M12 12v3",
 	filter: "M3 5h18l-7 8v5l-4 2v-7z",
 	settings: "M4 6h16 M4 12h16 M4 18h16 M8 4v4 M16 10v4 M10 16v4",
+	guide: "M12 6c-2.5-2-5.5-2-9-2v14c3.5 0 6.5 0 9 2 2.5-2 5.5-2 9-2V4c-3.5 0-6.5 0-9 2v14",
 	chat: "M20 11a7 7 0 0 1-7 7H8l-4 3v-8a8 8 0 0 1 8-8h1a7 7 0 0 1 7 6Z M8 11h8 M8 14h5",
 	server: "M4 4h16v6H4z M4 14h16v6H4z M8 7h.01 M8 17h.01 M12 7h4 M12 17h4",
 	storage: "M4 8a8 4 0 1 0 16 0 8 4 0 1 0-16 0Z M4 8v9a8 4 0 0 0 16 0V8 M4 12a8 4 0 0 0 16 0",

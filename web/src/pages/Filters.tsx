@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errorText } from "../api";
+import { api, errorMessage } from "../api";
 import { EmptyState, Icon, SectionHeading } from "../components/Ui";
 import { fmtTime } from "../format";
 import type { AiFilter, FilterHit, Status } from "../types";
 import { socket } from "../ws";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 // R3 (0.3.0): the owner's own AI filters ("other AI-specific filtering"): a name + what to catch, in plain words.
 // Assigned to channels / DMs in Live -> "Pilih yang dipantau"; judged by the same AI source as leads, inside the
@@ -19,22 +19,22 @@ interface Counts {
 }
 
 const VIEWS: [View, string][] = [
-	["matched", "Cocok"],
-	["unmatched", "Tidak cocok"],
-	["pending", "Antrian"],
-	["failed", "Gagal"],
+	["matched", "Matches"],
+	["unmatched", "Non-matches"],
+	["pending", "Queued"],
+	["failed", "Failed"],
 ];
 
 const CODE_TEXT: Record<string, string> = {
-	ai_not_configured: "AI belum tersambung",
-	ai_unreachable: "Layanan AI tidak terjangkau, menunggu",
-	ai_quota: "Kuota AI habis, menunggu kuota",
-	ai_paused: "Layanan AI bermasalah, penilaian dijeda",
-	filter_disabled: "Filter dimatikan / dihapus",
-	timeout: "AI kelamaan",
+	ai_not_configured: "AI is disconnected",
+	ai_unreachable: "Waiting for the AI service",
+	ai_quota: "Waiting for the AI quota to reset",
+	ai_paused: "AI review paused after an error",
+	filter_disabled: "Filter disabled or deleted",
+	timeout: "AI request timed out",
 	http_5xx: "AI error",
-	schema_violation: "Jawaban AI tidak sesuai format",
-	parse_error: "Jawaban AI bukan JSON",
+	schema_violation: "Unexpected AI response format",
+	parse_error: "AI response is not JSON",
 };
 
 function FilterForm({ initial, onSaved, onCancel }: { initial?: AiFilter; onSaved: () => void; onCancel: () => void }) {
@@ -52,38 +52,38 @@ function FilterForm({ initial, onSaved, onCancel }: { initial?: AiFilter; onSave
 			else await api("/ai-filters", { method: "POST", body: { name, instruction, enabled } });
 			onSaved();
 		} catch (err) {
-			setMsg(errorText(err));
+			setMsg(errorMessage(err));
 		} finally {
 			setBusy(false);
 		}
 	};
 	return (
-		<form className="form filter-form" onSubmit={save} aria-label={initial ? "Ubah filter" : "Filter baru"} aria-busy={busy} data-testid={initial ? `filter-form-${initial.id}` : "filter-form-new"}>
+		<form className="form filter-form" onSubmit={save} aria-label={initial ? "Edit filter" : "New filter"} aria-busy={busy} data-testid={initial ? `filter-form-${initial.id}` : "filter-form-new"}>
 			<label>
-				Nama
-				<input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="mis. Minta harga" data-testid="filter-name" required />
+				Name
+				<input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder={"e.g. Pricing requests"} data-testid="filter-name" required />
 			</label>
 			<label>
-				Instruksi pencarian
+				Search instructions
 				<textarea
 					value={instruction}
 					onChange={(e) => setInstruction(e.target.value)}
 					maxLength={2000}
 					rows={3}
-					placeholder="mis. pesan yang minta harga atau penawaran"
+					placeholder={"e.g. Messages asking for a price or quote"}
 					data-testid="filter-instruction"
 					required
 				/>
 			</label>
 			<label>
-				<input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Aktif
+				<input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />{" Enabled"}
 			</label>
 			{msg && <p className="notice bad small" role="alert">{msg}</p>}
 			<div className="row gap wrap form-actions">
 				<button className="btn primary" type="submit" disabled={busy} data-testid="filter-save">
-					{busy ? "Menyimpan…" : initial ? "Simpan" : "Buat filter"}
+					{busy ? "Saving…" : initial ? "Save" : "Create filter"}
 				</button>
-				<button className="btn ghost" type="button" disabled={busy} onClick={onCancel}>Batal</button>
+				<button className="btn ghost" type="button" disabled={busy} onClick={onCancel}>Cancel</button>
 			</div>
 		</form>
 	);
@@ -97,11 +97,11 @@ function NewFilterDialog({ onSaved, onClose }: { onSaved: () => void; onClose: (
 		return () => element?.close();
 	}, []);
 	return (
-		<dialog className="modal filter-dialog" aria-label="Buat filter" ref={dialog} onCancel={(event) => {
+		<dialog className="modal filter-dialog" aria-label={"Create filter"} ref={dialog} onCancel={(event) => {
 			event.preventDefault();
 			onClose();
 		}}>
-			<SectionHeading icon="plus" title="Buat filter">Tulis ciri pesan yang ingin kamu temukan.</SectionHeading>
+			<SectionHeading icon="plus" title={"Create filter"}>Describe the messages you want to find.</SectionHeading>
 			<FilterForm onSaved={onSaved} onCancel={onClose} />
 		</dialog>
 	);
@@ -114,7 +114,7 @@ function HitCard({ hit, onUpdate }: { hit: FilterHit; onUpdate: (h: FilterHit) =
 		try {
 			onUpdate(await api<FilterHit>(`/filter-hits/${hit.id}/status`, { method: "POST", body: { status } }));
 		} catch (e) {
-			setError(errorText(e));
+			setError(errorMessage(e));
 		}
 	};
 	const where = [hit.server_name, hit.channel_name ? `#${hit.channel_name}` : null, hit.thread_title ? `› ${hit.thread_title}` : null].filter(Boolean).join(" · ");
@@ -129,9 +129,9 @@ function HitCard({ hit, onUpdate }: { hit: FilterHit; onUpdate: (h: FilterHit) =
 					<span className="tag ok" data-testid="filter-hit-name">
 						{hit.filter_name}
 					</span>
-					{hit.state === "judged" && !hit.matched && <span className="tag">tidak cocok</span>}
+					{hit.state === "judged" && !hit.matched && <span className="tag">no match</span>}
 					{hit.state !== "judged" && <span className="tag">{hit.state === "failed" ? "gagal" : "antri"}</span>}
-					{hit.status !== "new" && <span className="tag ok">{hit.status === "handled" ? "sudah ditangani" : "diabaikan"}</span>}
+					{hit.status !== "new" && <span className="tag ok">{hit.status === "handled" ? "handled" : "ignored"}</span>}
 			</div>
 			{hit.reason && <p className="lead-reason">{hit.reason}</p>}
 			{hit.error_code && hit.state !== "judged" && <p className="notice warn small">{CODE_TEXT[hit.error_code] || hit.error_code}</p>}
@@ -139,31 +139,31 @@ function HitCard({ hit, onUpdate }: { hit: FilterHit; onUpdate: (h: FilterHit) =
 			{error && <p className="notice bad small">{error}</p>}
 			<div className="row gap wrap result-actions">
 				<button className="btn ghost small" type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-					{open ? "Tutup isi" : "Lihat isi"}
+					{open ? "Hide message" : "View message"}
 				</button>
 				{hit.url && (
 					<a className="btn ghost small" href={hit.url} target="_blank" rel="noopener noreferrer">
-						<Icon name="external" /> Buka di Discord
+						<Icon name="external" />{" Open in Discord"}
 					</a>
 				)}
 				{hit.status !== "handled" && (
 					<button className="btn small" type="button" onClick={() => setStatus("handled")} data-testid="hit-handled">
-						Sudah ditangani
+						Mark handled
 					</button>
 				)}
 				{hit.status !== "ignored" && (
 					<button className="btn ghost small" type="button" onClick={() => setStatus("ignored")} data-testid="hit-ignore">
-						Abaikan
+						Ignore
 					</button>
 				)}
 				{hit.status !== "new" && (
 					<button className="btn ghost small" type="button" onClick={() => setStatus("new")}>
-						Kembalikan
+						Restore
 					</button>
 				)}
 				{hit.state === "failed" && (
-					<button className="btn ghost small" type="button" onClick={() => api(`/filter-hits/${hit.id}/retry`, { method: "POST" }).catch((e) => setError(errorText(e)))}>
-						Coba lagi
+					<button className="btn ghost small" type="button" onClick={() => api(`/filter-hits/${hit.id}/retry`, { method: "POST" }).catch((e) => setError(errorMessage(e)))}>
+						Try again
 					</button>
 				)}
 			</div>
@@ -191,7 +191,7 @@ export function FiltersPage({ status }: { status: Status | null }) {
 			setFilters(await api<AiFilter[]>("/ai-filters", { background: true }));
 			setFiltersError(null);
 		} catch (e) {
-			setFiltersError(errorText(e));
+			setFiltersError(errorMessage(e));
 		} finally {
 			setFiltersLoading(false);
 		}
@@ -205,7 +205,7 @@ export function FiltersPage({ status }: { status: Status | null }) {
 				setCounts(r.counts);
 				setHitsError(null);
 			} catch (e) {
-				setHitsError(errorText(e));
+				setHitsError(errorMessage(e));
 			}
 		},
 		[view, filterId, statusFilter],
@@ -233,7 +233,7 @@ export function FiltersPage({ status }: { status: Status | null }) {
 	}, [loadHits, loadFilters]);
 
 	const remove = async (f: AiFilter) => {
-		if (!confirm(`Hapus filter "${f.name}"? Hasilnya ikut terhapus.`)) return;
+		if (!confirm(`Delete filter "${f.name}" and its results?`)) return;
 		setError(null);
 		try {
 			await api(`/ai-filters/${f.id}`, { method: "DELETE" });
@@ -241,7 +241,7 @@ export function FiltersPage({ status }: { status: Status | null }) {
 			await loadFilters();
 			await loadHits();
 		} catch (e) {
-			setError(errorText(e));
+			setError(errorMessage(e));
 		}
 	};
 
@@ -250,19 +250,19 @@ export function FiltersPage({ status }: { status: Status | null }) {
 		<div className="stack">
 			<section className="card filter-library">
 				<div className="row between wrap section-toolbar">
-					<SectionHeading icon="filter" title="Filter tersimpan" />
+					<SectionHeading icon="filter" title={"Saved filters"} />
 					<div className="row gap wrap">
-						{filters.length > 0 && <a className="btn" href="#/live?watch=1"><Icon name="settings" /> Atur penempatan</a>}
+						{filters.length > 0 && <a className="btn" href="#/live?watch=1"><Icon name="settings" />{" Manage assignments"}</a>}
 						<button className="btn primary" type="button" data-testid="btn-new-filter" onClick={() => { setCreated(false); setCreating(true); }}>
-							<Icon name="plus" /> Buat filter
+							<Icon name="plus" />{" Create filter"}
 						</button>
 					</div>
 				</div>
-				{created && <p className="notice ok small" role="status">Filter dibuat. <a href="#/live?watch=1">Pasang di percakapan</a>.</p>}
+				{created && <p className="notice ok small" role="status">{"Filter created. "}<a href="#/live?watch=1">Assign to conversations</a>.</p>}
 				{error && <p className="notice bad small" role="alert">{error}</p>}
-				{filtersError && <p className="notice bad small" role="alert">{filtersError} <button className="text-button" type="button" onClick={() => void loadFilters()}>Coba lagi</button></p>}
-				{filters.length === 0 && (filtersLoading ? <p className="muted" role="status">Memuat filter…</p> : !filtersError && (
-					<EmptyState icon="filter" title="Belum ada filter">Buat filter untuk mulai menandai pesan yang sesuai.</EmptyState>
+				{filtersError && <p className="notice bad small" role="alert">{filtersError} <button className="text-button" type="button" onClick={() => void loadFilters()}>Try again</button></p>}
+				{filters.length === 0 && (filtersLoading ? <p className="muted" role="status">Loading filters…</p> : !filtersError && (
+					<EmptyState icon="filter" title={"No filters yet"}>Create a filter to flag matching messages.</EmptyState>
 				))}
 				<ul className="list filter-list" data-testid="filters">
 					{filters.map((f) => (
@@ -279,18 +279,18 @@ export function FiltersPage({ status }: { status: Status | null }) {
 							) : (
 								<div className="filter-row">
 									<div className="filter-row-text">
-										<span className="strong">{f.name}</span> {!f.enabled && <span className="tag">mati</span>}
+										<span className="strong">{f.name}</span> {!f.enabled && <span className="tag">disabled</span>}
 										<div className="small">{f.instruction}</div>
 										<div className="muted small filter-placement">
-											{f.channels ? `${f.channels} percakapan` : "Belum dipasang"}{f.new_hits ? ` · ${f.new_hits} cocok baru` : ""}
+											{f.channels ? `Conversations: ${f.channels}` : "Unassigned"}{f.new_hits ? ` · New matches: ${f.new_hits}` : ""}
 										</div>
 									</div>
 									<div className="row gap">
 										<button className="btn ghost small" type="button" onClick={() => setEditing(f.id)}>
-											Ubah
+											Edit
 										</button>
 										<button className="btn ghost small" type="button" onClick={() => remove(f)}>
-											Hapus
+											Delete
 										</button>
 									</div>
 								</div>
@@ -301,37 +301,37 @@ export function FiltersPage({ status }: { status: Status | null }) {
 			</section>
 			<section className="card">
 				<div className="row between wrap section-toolbar">
-					<SectionHeading icon="chat" title="Hasil filter" />
-					{status?.ai.claude.configured && <p className="source-line small"><span className="dot" /> Sumber AI · Claude Code lokal</p>}
+					<SectionHeading icon="chat" title={"Filter results"} />
+					{status?.ai.claude.configured && <p className="source-line small"><span className="dot" />{" AI source · Local Claude Code"}</p>}
 				</div>
-				{status && !status.ai.claude.configured && <p className="notice warn">Sumber Claude Code lokal perlu login. <a href="#/akun-claude">Buka Akun Claude</a></p>}
-				{quota && <p className="muted small quota">Kuota AI bersama Leads · {quota.hour.used}/{quota.hour.cap} per jam · {quota.day.used}/{quota.day.cap} per 24 jam</p>}
+				{status && !status.ai.claude.configured && <p className="notice warn">{"Sign in to Claude Code to use AI. "}<a href="#/akun-claude">Open Claude Accounts</a></p>}
+				{quota && <p className="muted small quota">{"AI quota shared with Leads · "}{quota.hour.used}/{quota.hour.cap}{" per hour · "}{quota.day.used}/{quota.day.cap}{" per 24 hours"}</p>}
 				<div className="row gap wrap list-toolbar">
-					<div className="seg" role="group" aria-label="Tampilan">
+					<div className="seg" role="group" aria-label={"View"}>
 						{VIEWS.map(([v, label]) => (
 							<button key={v} type="button" aria-pressed={view === v} className={view === v ? "active" : ""} onClick={() => setView(v)} data-testid={`hits-${v}`}>
 								{label}{counts && <span className="seg-count">{counts[v]}</span>}
 							</button>
 						))}
 					</div>
-					<select value={filterId} onChange={(e) => setFilterId(e.target.value)} aria-label="Filter">
-						<option value="">Semua filter</option>
+					<select value={filterId} onChange={(e) => setFilterId(e.target.value)} aria-label={"Filter"}>
+						<option value="">All filters</option>
 						{filters.map((f) => (
 							<option key={f.id} value={f.id}>
 								{f.name}
 							</option>
 						))}
 					</select>
-					<select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)} aria-label="Status tindak lanjut">
-						<option value="">Semua status</option>
-						<option value="new">Baru</option>
-						<option value="handled">Sudah ditangani</option>
-						<option value="ignored">Diabaikan</option>
+					<select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)} aria-label={"Follow-up status"}>
+						<option value="">All statuses</option>
+						<option value="new">New</option>
+						<option value="handled">Handled</option>
+						<option value="ignored">Ignored</option>
 					</select>
 				</div>
-				{hitsError && <p className="notice bad" role="alert">{hitsError} <button className="text-button" type="button" onClick={() => void loadHits()}>Coba lagi</button></p>}
+				{hitsError && <p className="notice bad" role="alert">{hitsError} <button className="text-button" type="button" onClick={() => void loadHits()}>Try again</button></p>}
 				{hits.length === 0 ? (
-					!hitsError && (counts ? <EmptyState icon="chat" title="Belum ada hasil di tampilan ini">Pesan dari percakapan yang memakai filter akan muncul di sini.</EmptyState> : <p className="muted" role="status">Memuat hasil…</p>)
+					!hitsError && (counts ? <EmptyState icon="chat" title={"No results in this view"}>Messages from conversations using this filter will appear here.</EmptyState> : <p className="muted" role="status">Loading results…</p>)
 				) : (
 					<ul className="leads" data-testid="filter-hits">
 						{hits.map((h) => (

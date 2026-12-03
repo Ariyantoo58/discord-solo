@@ -253,6 +253,16 @@ export async function markChannelDeleted(channelId) {
   await q("UPDATE channel SET deleted_at = now(), updated_at = now() WHERE id = $1", [channelId]);
 }
 
+/** A forum post's opening message has the same ID as the thread. */
+export async function needsForumStarter(threadId) {
+  const { rowCount } = await q(
+    `SELECT 1 FROM channel c WHERE c.id = $1 AND c.deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM message m WHERE m.id = c.id)`,
+    [threadId]
+  );
+  return rowCount > 0;
+}
+
 /** A private channel left the Direct Messages panel (closed on some device, or the group was left). */
 export async function markPrivateChannelClosed(channelId) {
   const { rowCount } = await q(

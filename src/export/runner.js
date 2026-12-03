@@ -174,7 +174,7 @@ export class ExportRunner {
     return rows[0] || null;
   }
 
-  async list(limit = 20) {
+  async list(limit = null) {
     const { rows } = await q(
       `SELECT id, status, phase, options, progress, error, zip_name, zip_bytes, zip_sha256, created_at, started_at, finished_at,
               COALESCE(${MEDIA_RECOVERY_AVAILABLE}, false) AS "canRetryMedia"

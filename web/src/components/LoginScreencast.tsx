@@ -3,7 +3,7 @@
 // discord-app @ e373d018 src/hooks/useScreencastInput.ts (move coalescing, batched flush, paste as text, modifier
 // shortcuts without text).
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errorText } from "../api";
+import { api, errorMessage } from "../api";
 import { socket } from "../ws";
 import { EmptyState, SectionHeading } from "./Ui";
 
@@ -14,20 +14,20 @@ const FLUSH_MS = 50;
 const MAX_BATCH = 150;
 
 const STATUS_TEXT: Record<string, string> = {
-	opening: "Membuka Discord...",
-	waiting_user: "Masuk lewat jendela Discord di bawah. Selesaikan captcha atau 2FA jika diminta.",
-	verifying: "Login berhasil, memastikan akunnya...",
-	success: "Berhasil.",
-	connected: "Akun tersambung. Pantauan dimulai.",
-	failed: "Login gagal.",
+	opening: "Opening Discord…",
+	waiting_user: "Sign in through the Discord window below. Complete any CAPTCHA or two-factor prompt.",
+	verifying: "Signed in. Verifying the account…",
+	success: "Success.",
+	connected: "Account connected. Monitoring has started.",
+	failed: "Discord sign-in failed.",
 };
 
 const FAIL_TEXT: Record<string, string> = {
-	login_timeout: "Waktu login habis (5 menit). Kalau tadi layarnya sudah masuk ke Discord, klik tombol login lagi: sesinya tersimpan.",
-	cancelled: "Login dibatalkan.",
-	identity_unavailable: "Login selesai tapi akunnya belum bisa dipastikan. Coba lagi.",
-	wrong_account: "Ini akun Discord lain. App ini milik satu akun saja; login dengan akun yang sama.",
-	login_error: "Terjadi kesalahan saat login.",
+	login_timeout: "Sign-in timed out after 5 minutes. If you already signed in to Discord, try again to use the saved session.",
+	cancelled: "Sign-in canceled.",
+	identity_unavailable: "Sign-in completed, but Solo could not verify the account. Try again.",
+	wrong_account: "This is a different Discord account. Sign in again with the account already linked to Solo.",
+	login_error: "An error occurred during sign-in.",
 };
 
 export function LoginScreencast({ onClose }: { onClose: () => void }) {
@@ -100,7 +100,7 @@ export function LoginScreencast({ onClose }: { onClose: () => void }) {
 			started.current = true;
 			api<{ loginId: string; state: string }>("/discord/login", { method: "POST" })
 				.then((r) => setState(r.state))
-				.catch((e) => setError(errorText(e)));
+				.catch((e) => setError(errorMessage(e)));
 		}
 		return () => {
 			off();
@@ -237,16 +237,16 @@ export function LoginScreencast({ onClose }: { onClose: () => void }) {
 	};
 
 	return (
-		<dialog className="modal modal-wide" aria-label="Login Discord" ref={dialogRef} onCancel={(event) => {
+		<dialog className="modal modal-wide" aria-label={"Discord sign-in"} ref={dialogRef} onCancel={(event) => {
 			event.preventDefault();
 			void cancel();
 		}}>
 			<div className="modal-head">
-				<SectionHeading icon="lock" title="Masuk ke Discord" />
-				<button type="button" className="btn ghost" onClick={cancel}>{done.current || failed ? "Tutup" : "Batal"}</button>
+				<SectionHeading icon="lock" title={"Sign in to Discord"} />
+				<button type="button" className="btn ghost" onClick={cancel}>{done.current || failed ? "Close" : "Cancel"}</button>
 			</div>
 			<p className={`login-status ${failed ? "bad" : state === "connected" ? "ok" : ""}`} role="status" data-testid="login-status" data-state={state}>
-				{error || STATUS_TEXT[state] || state}
+				{(error || STATUS_TEXT[state]) || state}
 				{state === "failed" && reason ? ` ${FAIL_TEXT[reason] || reason}` : ""}
 			</p>
 			<div className={`screencast-wrap ${!hasFrame ? "waiting" : ""}`}>
@@ -255,7 +255,7 @@ export function LoginScreencast({ onClose }: { onClose: () => void }) {
 					className={`screencast ${active ? "active" : ""}`}
 					data-testid="login-canvas"
 					tabIndex={active ? 0 : -1}
-					aria-label="Jendela login Discord"
+					aria-label={"Discord sign-in window"}
 					onPointerDown={onPointerDown}
 					onPointerMove={onPointerMove}
 					onPointerUp={onPointerUp}
@@ -268,24 +268,24 @@ export function LoginScreencast({ onClose }: { onClose: () => void }) {
 				/>
 				{!hasFrame && (
 					<div className="screencast-wait">
-						<EmptyState icon={failed ? "alert" : "live"} title={failed ? "Jendela Discord tidak tersedia" : "Menunggu jendela Discord…"}>
-							{failed && "Tutup jendela ini dan buka lagi login Discord untuk mencoba ulang."}
+						<EmptyState icon={failed ? "alert" : "live"} title={failed ? "Discord window unavailable" : "Waiting for the Discord window…"}>
+							{failed && "Close this window and reopen Discord sign-in to try again."}
 						</EmptyState>
 					</div>
 				)}
 			</div>
 			{active && hasFrame && (
 				<>
-					<p className="hint screencast-keyboard-hint">Klik jendela Discord untuk mulai mengetik. Gunakan Ctrl+V atau ⌘V untuk menempel teks.</p>
-					<form className="form screencast-touch-controls" onSubmit={sendTouchText} aria-label="Input sentuh Discord">
-						<p className="hint">Ketuk kolom di jendela Discord, lalu ketik dan kirim teks di sini.</p>
+					<p className="hint screencast-keyboard-hint">Click the Discord window to type. Use Ctrl+V or ⌘V to paste.</p>
+					<form className="form screencast-touch-controls" onSubmit={sendTouchText} aria-label={"Discord touch input"}>
+						<p className="hint">Tap a field in the Discord window, then type and send text here.</p>
 						<label>
-							Teks untuk Discord
+							Text to send to Discord
 							<input ref={touchInput} type="password" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={1000} />
 						</label>
 						<div className="row gap wrap">
-							<button className="btn primary" type="submit">Kirim teks</button>
-							<button className="btn" type="button" onClick={eraseRemoteCharacter}>Hapus karakter</button>
+							<button className="btn primary" type="submit">Send text</button>
+							<button className="btn" type="button" onClick={eraseRemoteCharacter}>Delete character</button>
 						</div>
 					</form>
 				</>

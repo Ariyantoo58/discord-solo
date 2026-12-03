@@ -8,7 +8,6 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
-import yauzl from "yauzl";
 import { migrate } from "../../src/db/migrate.js";
 import { q } from "../../src/db/pool.js";
 import { createGatewayDecoder } from "../../src/engine/gateway-decoder.js";
@@ -23,6 +22,7 @@ import { Ingest } from "../../src/monitor/ingest.js";
 import { saveAccountIdentity, snowflakeFromTime, upsertChannels, upsertMessages, upsertUsers } from "../../src/store/discord-store.js";
 import { CH } from "../fake-discord/constants.mjs";
 import { startFakeDiscord } from "../fake-discord/index.mjs";
+import { extractExport } from "../fixtures/extract-export.mjs";
 import { historyDouble } from "./browser-history-double.js";
 import { waitUntil } from "./harness.js";
 import { recreateTestDb } from "./test-db.js";
@@ -82,22 +82,6 @@ async function captureReady(origin) {
 function progressStub() {
   const state = {};
   return { state, set: (p) => Object.assign(state, p), add: (p) => { for (const [k, v] of Object.entries(p)) state[k] = (state[k] || 0) + v; }, flush: async () => {}, stop() {} };
-}
-
-async function unzip(file, dir) {
-  await new Promise((resolve, reject) => {
-    yauzl.open(file, { lazyEntries: true }, (err, zip) => {
-      if (err) return reject(err);
-      zip.readEntry();
-      zip.on("entry", (entry) => {
-        const target = path.join(dir, entry.fileName);
-        if (!target.startsWith(dir + path.sep)) return reject(new Error("zip slip"));
-        fs.mkdirSync(path.dirname(target), { recursive: true });
-        zip.openReadStream(entry, (e2, stream) => (e2 ? reject(e2) : stream.pipe(fs.createWriteStream(target)).on("close", () => zip.readEntry())));
-      });
-      zip.on("end", resolve);
-    });
-  });
 }
 
 beforeAll(async () => {
@@ -258,8 +242,9 @@ describe("export pipeline on the seeded world", () => {
     expect(byStatus.too_large).toBeGreaterThan(0); // the 80 MB attachment + the lying stream
 
     const built = await buildArchive(job, { progress, signal: null });
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "solo-archive-"));
-    await unzip(built.zipPath, dir);
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), "solo-archive-"));
+    const dir = await extractExport(built.zipPath, parent, built.zipName);
+    expect(fs.readdirSync(parent)).toEqual([path.basename(built.zipName, ".zip")]);
     const win = {};
     new Function("window", fs.readFileSync(path.join(dir, "data/manifest.js"), "utf8"))(win);
     const manifest = win.SOLO_ARCHIVE.manifest;
@@ -283,7 +268,7 @@ describe("export pipeline on the seeded world", () => {
     for (const f of ["index.html", "assets/viewer.js", "assets/viewer.css", "data/users.js", "README.txt", "json/relationships.json"]) {
       expect(fs.existsSync(path.join(dir, f)), f).toBe(true);
     }
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(parent, { recursive: true, force: true });
   });
 
   it("omits denied channels, their threads, and cached content from a resumed archive", async () => {
@@ -327,8 +312,7 @@ describe("export pipeline on the seeded world", () => {
     expect(built.counts).toMatchObject({ channels: 1, threads: 0, messages: 1 });
     expect(await mediaKeys()).not.toContain(mediaUrlKey(url));
 
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "solo-denied-"));
-    await unzip(built.zipPath, dir);
+    const dir = await extractExport(built.zipPath, fs.mkdtempSync(path.join(os.tmpdir(), "solo-denied-")), built.zipName);
     const win = {};
     new Function("window", fs.readFileSync(path.join(dir, "data/manifest.js"), "utf8"))(win);
     expect(win.SOLO_ARCHIVE.manifest.guilds[0].categories.map((category) => category.id)).toEqual([visibleCategory]);
@@ -454,8 +438,7 @@ describe("export pipeline on the seeded world", () => {
     } } });
     const built = await buildArchive({ id, options }, { progress });
     expect(built.counts.messages).toBe(50);
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "solo-first-batch-"));
-    await unzip(built.zipPath, dir);
+    const dir = await extractExport(built.zipPath, fs.mkdtempSync(path.join(os.tmpdir(), "solo-first-batch-")), built.zipName);
     const lines = fs.readFileSync(path.join(dir, `json/messages/${channelId}.jsonl`), "utf8").trim().split("\n");
     expect(lines.map((line) => JSON.parse(line).id)).toEqual(messages.slice(0, 50).reverse().map(({ id: messageId }) => messageId));
     expect(JSON.parse(fs.readFileSync(path.join(dir, "json/export.json"), "utf8")).options).toMatchObject({ scope: "latest", messageLimit: 50 });
@@ -589,8 +572,7 @@ describe("export pipeline on the seeded world", () => {
       }, { label: "resumed media" });
       expect(reads).toBe(2);
       expect(done.progress.counts.messages).toBe(2);
-      const extracted = fs.mkdtempSync(path.join(os.tmpdir(), "solo-scoped-"));
-      await unzip(runner.zipPathFor(done), extracted);
+      const extracted = await extractExport(runner.zipPathFor(done), fs.mkdtempSync(path.join(os.tmpdir(), "solo-scoped-")), done.zip_name);
       const archived = fs.readFileSync(path.join(extracted, `json/messages/${channelId}.jsonl`), "utf8").trim().split("\n").map(JSON.parse);
       expect(archived.map(({ id: messageId }) => messageId)).toEqual([current.id, onEnd.id]);
       expect(JSON.parse(fs.readFileSync(path.join(extracted, "json/export.json"), "utf8")).options.to).toBe(options.historyUntil);

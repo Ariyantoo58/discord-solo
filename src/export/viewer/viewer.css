@@ -1868,6 +1868,20 @@ a.thread-link:hover {
   }
 }
 
+@media (any-pointer: coarse) {
+  .field input {
+    font-size: max(1em, 16px);
+  }
+  .icon-btn,
+  .field .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .pg-btn {
+    min-height: 44px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sidebar,
   .chev {

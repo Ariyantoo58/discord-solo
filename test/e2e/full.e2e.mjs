@@ -9,11 +9,12 @@ import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { chromium } from "patchright";
-import yauzl from "yauzl";
 import { selectClaudeFixture } from "../ai-stub/client.mjs";
 import { startAiStub } from "../ai-stub/server.mjs";
 import { startFakeDiscord } from "../fake-discord/index.mjs";
+import { extractExport } from "../fixtures/extract-export.mjs";
 import {
   appEnv,
   control,
@@ -39,26 +40,6 @@ let app;
 let fake;
 let ai;
 let browser;
-
-async function unzip(file, dir) {
-  await new Promise((resolve, reject) => {
-    yauzl.open(file, { lazyEntries: true }, (err, zip) => {
-      if (err) return reject(err);
-      zip.readEntry();
-      zip.on("entry", (entry) => {
-        const target = path.join(dir, entry.fileName);
-        if (!target.startsWith(dir + path.sep)) return reject(new Error(`zip slip: ${entry.fileName}`));
-        fs.mkdirSync(path.dirname(target), { recursive: true });
-        zip.openReadStream(entry, (e2, stream) => {
-          if (e2) return reject(e2);
-          stream.pipe(fs.createWriteStream(target)).on("close", () => zip.readEntry());
-        });
-      });
-      zip.on("end", resolve);
-      zip.on("error", reject);
-    });
-  });
-}
 
 async function shot(page, name) {
   await page.screenshot({ path: path.join(SCREENS, `${name}.png`), fullPage: false }).catch(() => {});
@@ -183,7 +164,7 @@ async function main() {
   };
 
   // ---------- watch channels + live feed ----------
-  const searchPicker = (text) => page.fill('[data-testid="watch-picker"] input[aria-label="Cari server atau channel"]', text);
+  const searchPicker = (text) => page.getByTestId("watch-picker").getByRole("searchbox").fill(text);
   await check.step("pick watched channels and a DM in the UI (#jobs + leads, #hiring of the big server, the DM with Ayu + leads)", async () => {
     await page.goto(`${app.base}/#/live`);
     await page.click('[data-testid="btn-watch"]');
@@ -339,7 +320,7 @@ async function main() {
 
   await check.step("leads: mark contacted", async () => {
     await page.locator('[data-testid="lead-contacted"]').first().click();
-    await waitFor(async () => (await page.locator('[data-testid="lead"]').first().textContent()).includes("sudah dihubungi"), { label: "status chip" });
+    await waitFor(async () => (await page.locator('[data-testid="lead"]').first().textContent()).includes("contacted"), { label: "status chip" });
   });
 
   await check.step("leads: a supply-side post is rejected", async () => {
@@ -354,7 +335,7 @@ async function main() {
     await page.goto(`${app.base}/#/leads`);
     const lead = page.locator(`[data-testid="lead"][data-id="${judged.id}"]`);
     await waitFor(async () => (await lead.count()) > 0 && (await lead.getAttribute("data-verdict")) === "approved", { label: "DM lead on the Leads page", timeoutMs: 30_000 });
-    const href = await lead.locator('a:has-text("Buka di Discord")').getAttribute("href");
+    const href = await lead.getByRole("link", { name: "Open in Discord", exact: true }).getAttribute("href");
     if (href !== `https://discord.com/channels/@me/${ids.dmLong}/${sent.id}`) throw new Error(`DM lead link ${href}`);
     if (!(await lead.textContent()).includes("Direct Message")) throw new Error("the lead does not say it is a DM");
     await shot(page, "07b-dm-lead");
@@ -386,7 +367,7 @@ async function main() {
     if ((await hit.locator('[data-testid="filter-hit-name"]').textContent()).trim() !== "Minta harga") throw new Error("the hit does not name its filter");
     await shot(page, "07c-filter-hit");
     await hit.locator('[data-testid="hit-handled"]').click();
-    await waitFor(async () => (await hit.textContent()).includes("sudah ditangani"), { label: "handled chip" });
+    await waitFor(async () => (await hit.textContent()).includes("handled"), { label: "handled chip" });
     const call = ai.calls.findLast((c) => c.payload?.response_format?.json_schema?.name === "custom_filter")?.payload;
     if (!call?.response_format?.json_schema?.strict) throw new Error("custom filter call without a strict schema");
     const unmatched = (await api(`/filter-hits?view=unmatched&filterId=${filter.id}`)).items;
@@ -427,7 +408,7 @@ async function main() {
     const calls = await page.textContent('[data-testid="estimate-calls"]');
     const time = await page.textContent('[data-testid="estimate-duration"]');
     const uncertainty = await page.textContent('[data-testid="estimate-unknown"]');
-    if (!/permintaan baca ke Discord/.test(calls) || !/Perkiraan minimum/.test(time) || !/per jam/.test(time) || !/thread dan post forum/.test(uncertainty)) {
+    if (!/Discord read requests/.test(calls) || !/Minimum Discord read time/.test(time) || !/per hour/.test(time) || !/threads and forum posts/.test(uncertainty)) {
       throw new Error(`estimate text: ${calls} | ${time} | ${uncertainty}`);
     }
     await shot(page, "09-export-all-confirm");
@@ -445,16 +426,15 @@ async function main() {
   });
 
   const zipFile = path.join(RUN, "export.zip");
-  const outDir = path.join(RUN, "archive");
-  await check.step("export: the ZIP downloads (owner only) and unzips safely", async () => {
+  let outDir;
+  await check.step("export: the ZIP downloads (owner only) and extracts to one folder", async () => {
     const [download] = await Promise.all([page.waitForEvent("download"), page.click('[data-testid="export-download"]')]);
     await download.saveAs(zipFile);
     const sha = crypto.createHash("sha256").update(fs.readFileSync(zipFile)).digest("hex");
     if (sha !== job.zip_sha256) throw new Error("sha256 mismatch");
     const anon = await fetch(`${app.base}/api/export/${job.id}/download`);
     if (anon.status !== 401) throw new Error(`anonymous download got ${anon.status}`);
-    fs.mkdirSync(outDir, { recursive: true });
-    await unzip(zipFile, outDir);
+    outDir = await extractExport(zipFile, path.join(RUN, "archive"), download.suggestedFilename());
     return `${fs.statSync(zipFile).size} bytes, sha256 ok`;
   });
 
@@ -548,13 +528,14 @@ async function main() {
       dialogs += 1;
       d.dismiss().catch(() => {});
     });
-    await vp.goto(`file://${outDir}/index.html`);
+    const archiveUrl = pathToFileURL(path.join(outDir, "index.html")).href;
+    await vp.goto(archiveUrl);
     await vp.waitForTimeout(800);
     await shot(vp, "11-archive-home");
-    await vp.goto(`file://${outDir}/index.html#/c/${ids.chGeneral}/1`);
+    await vp.goto(`${archiveUrl}#/c/${ids.chGeneral}/1`);
     await vp.waitForTimeout(1500);
     await shot(vp, "12-archive-general");
-    await vp.goto(`file://${outDir}/index.html#/c/${ids.chLong}/1`);
+    await vp.goto(`${archiveUrl}#/c/${ids.chLong}/1`);
     await vp.waitForTimeout(1000);
     await shot(vp, "13-archive-long");
     const xss = await vp.evaluate(() => window.__xss);
@@ -587,9 +568,7 @@ async function main() {
     const file2 = path.join(RUN, "export2.zip");
     const r = await page2.request.fetch(`${app.base}/api/export/${created.id}/download`);
     fs.writeFileSync(file2, await r.body());
-    const dir2 = path.join(RUN, "archive2");
-    fs.mkdirSync(dir2, { recursive: true });
-    await unzip(file2, dir2);
+    const dir2 = await extractExport(file2, path.join(RUN, "archive2"), done.zip_name);
     const lines = fs.readFileSync(path.join(dir2, `json/messages/${ids.chLong}.jsonl`), "utf8").trim().split("\n");
     const unique = new Set(lines.map((l) => JSON.parse(l).id));
     if (lines.length !== 1000 || unique.size !== 1000) throw new Error(`after resume: ${lines.length} lines / ${unique.size} unique`);
@@ -597,20 +576,26 @@ async function main() {
     return `job ${done.id.slice(0, 8)} resumed and finished, #long-history capped at 1000`;
   });
 
-  await check.step("phone width 390 px: no horizontal overflow on any page (the new Live filters, Export semua, Filter AI)", async () => {
+  await check.step("phone widths 320 and 390 px: no horizontal overflow on any dashboard page", async () => {
     const phone = await context.newPage();
-    await phone.setViewportSize({ width: 390, height: 844 });
-    const wide = [];
-    for (const tab of ["akun", "live", "export", "leads", "filter", "pengaturan"]) {
-      await phone.goto(`${app.base}/#/${tab}`);
-      await phone.waitForSelector(".card");
-      await sleep(600);
-      const o = await phone.evaluate(() => ({ doc: document.documentElement.scrollWidth, win: document.documentElement.clientWidth }));
-      if (o.doc > o.win) wide.push(`${tab} ${o.doc}>${o.win}`);
-      if (tab === "live" || tab === "export" || tab === "filter") await shot(phone, `15-phone-${tab}`);
+    try {
+      for (const [width, height] of [[320, 568], [390, 844]]) {
+        await phone.setViewportSize({ width, height });
+        for (const tab of ["akun", "live", "export", "leads", "filter", "akun-claude", "pengaturan", "panduan"]) {
+          await phone.goto(`${app.base}/#/${tab}`);
+          await phone.locator(`nav a[href="#/${tab}"][aria-current="page"]`).waitFor({ state: "attached" });
+          await phone.locator("main .card").first().waitFor();
+          await phone.locator(".workspace-test").waitFor();
+          const overflow = await phone.evaluate(() =>
+            [document.documentElement, document.querySelector(".sidebar-top")].find((element) => element.scrollWidth > element.clientWidth + 1)?.className,
+          );
+          if (overflow !== undefined) throw new Error(`horizontal overflow at ${width} px on ${tab}: ${overflow || "document"}`);
+          if (width === 390 && ["live", "export", "filter"].includes(tab)) await shot(phone, `15-phone-${tab}`);
+        }
+      }
+    } finally {
+      await phone.close();
     }
-    await phone.close();
-    if (wide.length) throw new Error(`horizontal overflow: ${wide.join(", ")}`);
   });
 
   // ---------- Discord session expiry + app logout ----------

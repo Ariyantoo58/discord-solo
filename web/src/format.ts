@@ -1,9 +1,9 @@
-const dtf = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short" });
+const dateTime = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
 
 export function fmtTime(v: string | number | null | undefined): string {
 	if (v === null || v === undefined || v === "") return "-";
 	const d = new Date(v);
-	return Number.isNaN(d.getTime()) ? "-" : dtf.format(d);
+	return Number.isNaN(d.getTime()) ? "-" : dateTime.format(d);
 }
 
 export function ago(v: string | number | null | undefined): string {
@@ -11,12 +11,12 @@ export function ago(v: string | number | null | undefined): string {
 	const ms = Date.now() - new Date(v).getTime();
 	if (!Number.isFinite(ms)) return "-";
 	const s = Math.max(0, Math.round(ms / 1000));
-	if (s < 60) return `${s} dtk lalu`;
+	if (s < 60) return `${s}s ago`;
 	const m = Math.round(s / 60);
-	if (m < 60) return `${m} mnt lalu`;
+	if (m < 60) return `${m} min ago`;
 	const h = Math.round(m / 60);
-	if (h < 48) return `${h} jam lalu`;
-	return `${Math.round(h / 24)} hari lalu`;
+	if (h < 48) return `${h} hr ago`;
+	return `${Math.round(h / 24)} days ago`;
 }
 
 export function bytes(v: number | string | null | undefined): string {
@@ -29,28 +29,27 @@ export function bytes(v: number | string | null | undefined): string {
 }
 
 export const STATE_LABEL: Record<string, string> = {
-	stopped: "Berhenti",
-	starting: "Menyambung...",
-	connected: "Tersambung",
-	reconnecting: "Menyambung ulang...",
-	login_required: "Perlu login ulang",
-	logging_in: "Sedang login",
-	wrong_account: "Akun Discord berbeda",
-	offline: "Terputus, mencoba lagi...",
-	error: "Gagal",
+	stopped: "Stopped",
+	starting: "Connecting…",
+	connected: "Connected",
+	reconnecting: "Reconnecting…",
+	login_required: "Sign-in required",
+	logging_in: "Signing in",
+	wrong_account: "Different Discord account",
+	offline: "Offline, retrying…",
+	error: "Failed",
 };
 
-/** The pill text: "Gagal" while a restart is scheduled reads as "Gagal, mencoba lagi..." (B3). */
 export function connectionLabel(snap: { state: string; desired?: string; retry?: { at: number } | null } | null | undefined): string {
 	if (!snap) return STATE_LABEL.stopped;
-	if (snap.state === "error" && snap.desired === "running" && snap.retry) return "Gagal, mencoba lagi...";
+	if (snap.state === "error" && snap.desired === "running" && snap.retry) return "Failed, retrying…";
 	return STATE_LABEL[snap.state] || snap.state;
 }
 
 export function clock(v: string | number | null | undefined): string {
 	if (v === null || v === undefined || v === "") return "-";
 	const d = new Date(v);
-	return Number.isNaN(d.getTime()) ? "-" : d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+	return Number.isNaN(d.getTime()) ? "-" : d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
 export const STATE_TONE: Record<string, "ok" | "warn" | "bad" | "idle"> = {
@@ -65,18 +64,17 @@ export const STATE_TONE: Record<string, "ok" | "warn" | "bad" | "idle"> = {
 	stopped: "idle",
 };
 
-/** A duration in plain Indonesian ("12 menit", "3 jam", "2 hari 4 jam"). */
 export function duration(ms: number | null | undefined, { roundDown = false } = {}): string {
 	const n = Number(ms);
-	if (!Number.isFinite(n) || n <= 0 || (roundDown && n < 60_000)) return "kurang dari 1 menit";
+	if (!Number.isFinite(n) || n <= 0 || (roundDown && n < 60_000)) return "Less than 1 minute";
 	const minutes = (roundDown ? Math.floor : Math.ceil)(n / 60_000);
-	if (minutes < 60) return `${minutes} menit`;
+	if (minutes < 60) return `${minutes} min`;
 	const roundHours = roundDown ? Math.floor : Math.round;
 	const hours = roundHours(n / 3_600_000);
-	if (hours < 48) return `${Math.max(1, hours)} jam`;
+	if (hours < 48) return `${Math.max(1, hours)} hr`;
 	const days = Math.floor(n / 86_400_000);
 	const rest = roundHours((n - days * 86_400_000) / 3_600_000);
-	return rest ? `${days} hari ${rest} jam` : `${days} hari`;
+	return rest ? `${days}d ${rest}h` : `${days}d`;
 }
 
-export const num = (v: number | null | undefined) => (Number.isFinite(Number(v)) ? Number(v).toLocaleString("id-ID") : "-");
+export const num = (v: number | null | undefined) => (Number.isFinite(Number(v)) ? Number(v).toLocaleString("en-US") : "-");

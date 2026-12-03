@@ -1,3 +1,4 @@
+import type { AccessHelp } from "./types";
 // Fetch wrapper: same-origin cookie session, the X-Solo CSRF header on every request, JSON in/out.
 export class ApiError extends Error {
 	status: number;
@@ -48,46 +49,51 @@ export async function api<T = unknown>(
 	return data as T;
 }
 
-/** Human (Indonesian) text for an API error code. */
-export function errorText(err: unknown): string {
+/** User-facing feedback for an API error code. */
+export function errorMessage(err: unknown): string {
 	const code = err instanceof ApiError ? err.code : err instanceof Error ? err.message : String(err);
-	// B5: the server explains which address to open (its own words, built from its allowed origins).
+	// B5: include the server's configured access details.
 	if (code === "origin_not_allowed" && err instanceof ApiError) {
-		const message = (err.data as { message?: string } | null)?.message;
-		return message ? `Alamat ini tidak diterima. ${message}` : "Alamat ini tidak diterima. Buka http://127.0.0.1:18610 di browser Dell.";
+		const access = err.data as Partial<AccessHelp> | null;
+		const address = access?.open || "http://127.0.0.1:18610";
+		if (access?.tunnel && access.tunnelOpen) {
+			return `This address is unavailable. Open ${address} on the host computer. From another computer, run ${access.tunnel}, then open ${access.tunnelOpen}. The ports must match.`;
+		}
+		return `This address is unavailable. Open ${address} on the host computer.`;
 	}
 	const map: Record<string, string> = {
-		invalid_credentials: "Username atau password salah.",
-		too_many_attempts: "Terlalu banyak percobaan. Coba lagi nanti.",
-		no_owner: "Belum ada akun pemilik. Jalankan perintah set-owner di server.",
-		unauthenticated: "Sesi habis. Silakan masuk lagi.",
-		wrong_current_password: "Password lama salah.",
-		weak_password: "Password baru terlalu lemah (minimal 12 karakter, jangan berisi username).",
-		same_password: "Password baru sama dengan yang lama.",
-		export_already_running: "Masih ada export yang berjalan.",
-		range_needs_a_date: "Isi minimal satu tanggal untuk rentang.",
-		from_after_to: "Tanggal mulai setelah tanggal akhir.",
-		login_in_progress: "Login Discord sedang berlangsung.",
-		realtime_start_failed: "Gagal memulai pantauan. Coba lagi atau Login ulang.",
-		csrf_rejected: "Permintaan ditolak (CSRF).",
-		confirm_required: "Export ini besar: konfirmasi dulu.",
-		reader_blocked: "Pembacaan data sedang dihentikan karena Discord menolak akses akun. Cek di tab Akun dulu.",
-		no_servers_selected: "Pilih minimal satu server, atau pilih Tanpa server.",
-		nothing_selected: "Pilih DM atau server dulu.",
-		invalid_days: "Jumlah hari tidak valid (1 sampai 3650).",
-		shutting_down: "Server sedang berhenti. Coba lagi sebentar.",
-		seed_version_mismatch: "Versi di file filter tidak cocok dengan isinya.",
-		filter_invalid: "File filter tidak valid.",
-		seed_not_json: "File filter bukan JSON.",
-		filter_name_required: "Isi nama filter.",
-		filter_instruction_required: "Isi instruksi filter (apa yang mau ditangkap).",
-		filter_instruction_too_long: "Instruksi filter terlalu panjang (maksimal 2.000 karakter).",
-		filter_invalid_input: "Nama atau instruksi filter tidak valid.",
-		invalid_settings: "Pengaturan tidak valid.",
-		claude_account_required: "Pilih akun Claude yang akan dipakai.",
-		claude_account_inactive: "Akun Claude ini perlu login ulang.",
-		claude_only: "Pilih akun Claude Code lokal sebagai sumber AI.",
-		not_found: "Tidak ditemukan (mungkin sudah dihapus).",
+		invalid_credentials: "Incorrect username or password.",
+		too_many_attempts: "Too many attempts. Try again later.",
+		no_owner: "No owner account is configured. Run the set-owner command on the server.",
+		unauthenticated: "Your session expired. Sign in again.",
+		wrong_current_password: "The current password is incorrect.",
+		weak_password: "Use at least 12 characters and leave out your username.",
+		same_password: "Choose a password different from the current one.",
+		export_already_running: "An export is already running.",
+		range_needs_a_date: "Enter a start date, an end date, or both.",
+		from_after_to: "The start date is after the end date.",
+		login_in_progress: "Discord sign-in is already in progress.",
+		realtime_start_failed: "Monitoring could not start. Try again or sign in to Discord again.",
+		csrf_rejected: "The request was rejected (CSRF).",
+		confirm_required: "Confirm this large export to continue.",
+		reader_blocked: "Discord refused access, so reads are paused. Check the Account tab first.",
+		no_servers_selected: "Choose at least one server or select No servers.",
+		nothing_selected: "Select DMs or a server.",
+		invalid_days: "Enter a number of days from 1 to 3,650.",
+		shutting_down: "The server is stopping. Try again shortly.",
+		seed_version_mismatch: "The filter file's version does not match its contents.",
+		filter_invalid: "The filter file is invalid.",
+		filter_missing: "No leads filter is configured.",
+		seed_not_json: "The filter file is not JSON.",
+		filter_name_required: "Enter a filter name.",
+		filter_instruction_required: "Enter instructions that describe what the filter should find.",
+		filter_instruction_too_long: "Use at most 2,000 characters for filter instructions.",
+		filter_invalid_input: "The filter name or instructions are invalid.",
+		invalid_settings: "The settings are invalid.",
+		claude_account_required: "Select a Claude account to use.",
+		claude_account_inactive: "Sign in to this Claude account again.",
+		claude_only: "Select a local Claude Code account as the AI provider.",
+		not_found: "This item could not be found. It may have been deleted.",
 	};
-	return map[code] || `Terjadi kesalahan (${code}).`;
+	return map[code] || `An error occurred (${code}).`;
 }

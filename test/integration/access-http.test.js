@@ -63,7 +63,8 @@ describe("B5: access only through the app's own address, explained in words", ()
       const r = await raw("/", { host });
       expect(r.status, host).toBe(403);
       expect(r.type).toMatch(/text\/html/);
-      expect(r.text).toContain("Alamat ini tidak dipakai Discord Solo");
+      expect(r.text).toContain('<html lang="en">');
+      expect(r.text).toContain("Open Discord Solo at its configured address");
       expect(r.text).toContain(`http://127.0.0.1:${PORT}`);
       expect(r.text).toContain(`ssh -N -L ${PORT}:127.0.0.1:${PORT}`);
       expect(r.text).toContain(`http://localhost:${PORT}`);

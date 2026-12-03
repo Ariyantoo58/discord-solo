@@ -309,6 +309,25 @@ h3 {
 	font-size: 0.88rem;
 	margin-top: 0.16rem;
 }
+.guide-steps {
+	margin: 0;
+	padding-inline-start: 1.4rem;
+}
+.guide-steps li + li {
+	margin-top: 0.75rem;
+}
+.guide-features {
+	display: grid;
+	gap: 0.75rem;
+	margin: 0;
+}
+.guide-features dt {
+	font-weight: 650;
+}
+.guide-features dd {
+	margin: 0;
+	color: var(--muted);
+}
 .icon-tile {
 	width: 36px;
 	height: 36px;
@@ -694,9 +713,12 @@ label {
 	width: 100%;
 	max-width: 432px;
 }
-.login-layout .brand {
+.login-header {
 	display: flex;
-	justify-content: center;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 0.65rem;
 	margin-bottom: 1.25rem;
 }
 .login-card {
@@ -743,6 +765,7 @@ label {
 	max-height: calc(100svh - 2rem);
 	max-height: calc(100dvh - 2rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
 	overflow: auto;
+	overflow-wrap: anywhere;
 }
 .modal::backdrop {
 	background: #070c14b8;
@@ -1485,6 +1508,8 @@ label {
 	}
 	.sidebar {
 		height: auto;
+		max-height: 100vh;
+		max-height: 100dvh;
 		gap: 0;
 		padding: max(0.5rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) 0.5rem max(1rem, env(safe-area-inset-left));
 		border-right: 0;
@@ -1492,9 +1517,12 @@ label {
 		overflow: visible;
 	}
 	.sidebar-top {
-		flex-wrap: nowrap;
+		flex: none;
 		padding: 0;
 		border: 0;
+	}
+	.sidebar-controls {
+		margin-inline-start: auto;
 	}
 	.nav-toggle {
 		display: inline-flex;
@@ -1516,7 +1544,7 @@ label {
 	}
 	.tabs {
 		display: none;
-		max-height: calc(100svh - 5rem);
+		min-height: 0;
 		overflow-y: auto;
 	}
 	.tabs.open {

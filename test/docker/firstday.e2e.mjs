@@ -87,7 +87,7 @@ try {
       await page.click('button[type="submit"]');
       await page.waitForSelector('[data-testid="login-error"]');
       const text = await page.textContent('[data-testid="login-error"]');
-      if (!/salah/i.test(text)) throw new Error(`attempt ${i}: ${text}`);
+      if (!/incorrect username or password/i.test(text)) throw new Error(`attempt ${i}: ${text}`);
     }
     await shot("01-owner-wrong-password");
     await page.fill('input[name="password"]', OWNER.password);
@@ -122,18 +122,18 @@ try {
   });
 
   // 4 ---------------------------------------------------------------------------------------------------------------
-  await check.step("4. B3: Discord unreachable for 75 s -> 'Terputus, mencoba lagi...' -> recovers by itself; a DM sent after arrives", async () => {
+  await check.step("4. B3: Discord unreachable for 75 s -> 'Offline, retrying…' -> recovers by itself; a DM sent after arrives", async () => {
     await fakes("/proxy/down", { mode: "refuse" });
     const downAt = Date.now();
     try {
       // production timings: the 15 s safety net, then one failed reload -> "offline"
       await waitFor(async () => (await pill()) === "offline", { timeoutMs: 60_000, label: "pill says offline" });
       const label = await pillText();
-      if (!label.includes("Terputus, mencoba lagi")) throw new Error(`pill text "${label}"`);
+      if (!label.includes("Offline, retrying")) throw new Error(`pill text "${label}"`);
       await page.waitForSelector('[data-testid="offline-notice"]');
       await shot("06-outage-offline");
       while (Date.now() - downAt < 75_000) {
-        if ((await pill()) === "error") throw new Error("parked in 'Gagal' during the outage");
+        if ((await pill()) === "error") throw new Error("parked in 'Failed' during the outage");
         await sleep(1000);
       }
     } finally {
@@ -157,7 +157,7 @@ try {
     await page.click('[data-testid="btn-watch"]');
     await page.waitForSelector('[data-testid="watch-picker"]');
     await page.waitForSelector('[data-testid="leads-hint"]');
-    const search = '[data-testid="watch-picker"] input[aria-label="Cari server atau channel"]';
+    const search = '[data-testid="watch-picker"] input[type="search"]';
     await page.fill(search, "jobs");
     await page.check(`[data-testid="watch-${summary.ids.chJobs}"]`);
     if (await page.isChecked(`[data-testid="leads-${summary.ids.chJobs}"]`)) throw new Error("leads ticked by default");
@@ -195,7 +195,7 @@ try {
       { label: "a lead waiting" }
     );
     const waitingText = await page.locator('[data-testid="lead"]').first().textContent();
-    if (!/kuota/i.test(waitingText)) throw new Error(`waiting lead says "${waitingText.slice(0, 120)}"`);
+    if (!/quota/i.test(waitingText)) throw new Error(`waiting lead says "${waitingText.slice(0, 120)}"`);
     await shot("10-leads-waiting-quota");
     const leads = (await admin.call("/leads?view=pending")).json;
     const all = [...leads.items];
@@ -209,17 +209,17 @@ try {
     await page.waitForSelector('[data-testid="btn-export"]');
     if (!(await page.isChecked('[data-testid="scope-latest"]'))) throw new Error("the first batch is not selected by default");
     await page.check('[data-testid="scope-recent"]');
-    if (await page.getByRole("spinbutton", { name: "Jumlah hari" }).inputValue() !== "7") throw new Error("the recent window is not prefilled with seven days");
+    if (await page.getByRole("spinbutton", { name: "Number of days" }).inputValue() !== "7") throw new Error("the recent window is not prefilled with seven days");
     await page.check('[data-testid="scope-latest"]');
     if (!(await page.isChecked('[data-testid="servers-none"]'))) throw new Error("servers selected by default");
     const hint = await page.textContent('[data-testid="export-hint"]');
-    if (/aman untuk akun/i.test(hint) || !/risiko/i.test(hint)) throw new Error(`hint: ${hint}`);
+    if (/safe for the account/i.test(hint) || !/may restrict the account/i.test(hint)) throw new Error(`hint: ${hint}`);
     await shot("11-export-defaults");
     await fakeControl("restrict", { mode: "40002", after: 2 });
     await page.click('[data-testid="btn-export"]');
     await page.waitForSelector('[data-testid="export-job"][data-status="failed"]', { timeout: 120_000 });
     const err = await page.textContent('[data-testid="export-error"]');
-    if (!/verifikasi akun|menolak akses/i.test(err)) throw new Error(`export error text: ${err}`);
+    if (!/account verification|refused account access/i.test(err)) throw new Error(`export error text: ${err}`);
     await shot("12-export-stopped-40002");
     const { hits } = await fakeControl("unrestrict");
     if (hits !== 1) throw new Error(`${hits} requests got the flag (expected the reader to stop at the first)`);

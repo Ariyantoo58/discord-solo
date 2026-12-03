@@ -28,7 +28,7 @@ import { q } from "../db/pool.js";
 import { canReadHistory } from "../engine/permissions.js";
 import { ACCOUNT_FLAG_CODES } from "../engine/reader.js";
 import log from "../log.js";
-import { getAccount, markChannelSeenUpTo, snowflakeFromTime, upsertChannels } from "../store/discord-store.js";
+import { getAccount, markChannelSeenUpTo, needsForumStarter, snowflakeFromTime, upsertChannels } from "../store/discord-store.js";
 import { getSetting } from "../store/settings.js";
 import { channelInfo, isWatchedSync, noteThreadParent } from "./watch.js";
 
@@ -137,6 +137,7 @@ export class Catchup {
    *   not hide what came while Solo was away).
    * - until: the gap reaches at least this id (a live message just received: "subscribed"); openEnded: a channel
    *   whose newest message id is unknown is read from its newest message down.
+   * - reason "forum_starter": look up only the opening message of a newly created forum post.
    */
   async recordGaps(channelIds, { reason = "ready", until = null, openEnded = false } = {}) {
     const ids = [...new Set((channelIds || []).map(String).filter((v) => /^\d{1,19}$/.test(v)))];
@@ -144,6 +145,7 @@ export class Catchup {
     const floors = await this._floors();
     if (!floors) return 0;
     const inChainReady = reason === "ready";
+    const forumStarter = reason === "forum_starter";
     const before = !inChainReady && this._sessionStart ? this._sessionStart.toISOString() : null;
     const { rows } = await q(
       `SELECT c.id::text, c.kind, c.type, c.guild_id::text, c.parent_id::text, c.last_message_id::text,
@@ -167,7 +169,7 @@ export class Catchup {
         if (info.watched) this._forumScans.add(row.id);
         continue;
       }
-      const untilId = maxId(row.last_message_id, until);
+      const untilId = forumStarter ? row.id : maxId(row.last_message_id, until);
       if ((!untilId && !openEnded) || (!isPrivate && !MESSAGE_TYPES.has(row.type))) continue;
       let priority;
       let floor = floors.first;
@@ -185,15 +187,17 @@ export class Catchup {
           memberRoleIds: row.member_roles,
           userId: accountId,
         });
-        // never probe a channel the account may not read (a run of 403s looks like a restricted account)
-        if (access === "no" || (access === "unknown" && !row.newest)) continue;
+        // A newly announced forum thread is in view even if the local role cache is incomplete.
+        if (access === "no" || (access === "unknown" && !row.newest && !forumStarter)) continue;
         priority = 3;
         floor = floors.storeAllFloor;
       }
       // covered = measured at this session's READY (or created live since): what is stored has no hole, the newest
       // stored message is the bound. Otherwise only what Solo had before this session counts.
       const covered = inChainReady || !before || this._covered.has(row.id);
-      const after = maxId(covered ? row.newest : row.newest_before, row.seen_last_message_id, floor);
+      const after = forumStarter
+        ? maxId((big(row.id) - 1n).toString(), floor)
+        : maxId(covered ? row.newest : row.newest_before, row.seen_last_message_id, floor);
       measured.push(row.id);
       if (!after || (untilId && big(untilId) <= big(after))) continue;
       gaps.push({ channelId: row.id, guildId: row.guild_id, after, until: untilId, priority, reason });
@@ -291,9 +295,10 @@ export class Catchup {
         continue;
       }
       const { rows } = await q(
-        `SELECT id, channel_id::text, guild_id::text, after_id::text, until_id::text, cursor_id::text, priority, pages, fetched,
+        `SELECT id, channel_id::text, guild_id::text, after_id::text, until_id::text, cursor_id::text, priority, pages, fetched, reason,
                 COALESCE(error, '') AS error
-           FROM catchup_gap WHERE state = 'pending' AND priority <= $1 ORDER BY priority, updated_at, id LIMIT 1`,
+           FROM catchup_gap WHERE state = 'pending' AND priority <= $1
+           ORDER BY (reason = 'forum_starter') DESC, priority, updated_at, id LIMIT 1`,
         [maxPriority]
       );
       if (!rows[0]) {
@@ -357,14 +362,16 @@ export class Catchup {
 
   async _turn(gap) {
     const reader = this.session.reader;
-    const pageSize = this.t.pageSize;
-    let cursor = gap.cursor_id || (gap.until_id ? (big(gap.until_id) + 1n).toString() : null);
+    const forumStarter = gap.reason === "forum_starter";
+    const pageSize = forumStarter ? 1 : this.t.pageSize;
+    const until = forumStarter ? gap.channel_id : gap.until_id;
+    let cursor = gap.cursor_id || (until ? (big(until) + 1n).toString() : null);
     let pages = gap.pages;
     let fetched = gap.fetched;
-    let finished = null;
+    let finished = forumStarter && !(await needsForumStarter(gap.channel_id)) ? "done" : null;
     let newest = null;
     let stopped = false;
-    for (let i = 0; i < this.t.pagesPerTurn; i += 1) {
+    for (let i = 0; !finished && i < this.t.pagesPerTurn; i += 1) {
       // the storage guard may have changed since this gap was picked: a page that could not be stored is not read
       if (gap.priority > this.maxPriority()) {
         stopped = true;
@@ -387,9 +394,14 @@ export class Catchup {
         return;
       }
       const batch = [...res.data].sort((a, b) => (big(b.id) > big(a.id) ? 1 : big(b.id) < big(a.id) ? -1 : 0));
-      const fresh = batch.filter((m) => big(m.id) > big(gap.after_id) && (!gap.until_id || big(m.id) <= big(gap.until_id)));
+      const fresh = forumStarter
+        ? batch.filter((m) => String(m.id) === gap.channel_id && String(m.channel_id) === gap.channel_id)
+        : batch.filter((m) => big(m.id) > big(gap.after_id) && (!until || big(m.id) <= big(until)));
       if (fresh.length) {
-        const result = await this.ingest.ingestBackfill([...fresh].reverse(), { guildId: gap.guild_id });
+        const context = { guildId: gap.guild_id };
+        const result = forumStarter
+          ? await this.ingest.ingestForumStarter(fresh[0], context)
+          : await this.ingest.ingestBackfill([...fresh].reverse(), context);
         this.stats.stored += result.stored;
         if (result.skipped) {
           // the guard turned while this page was stored: keep the cursor before this page (it is read again later).
@@ -399,12 +411,12 @@ export class Catchup {
           stopped = true;
           break;
         }
-        await this._discoverThreads(fresh, gap);
+        if (!forumStarter) await this._discoverThreads(fresh, gap);
       }
       if (!newest && batch[0]) newest = String(batch[0].id);
       pages += 1;
       fetched += fresh.length;
-      if (batch.length < pageSize || fresh.length < batch.length) {
+      if (forumStarter || batch.length < pageSize || fresh.length < batch.length) {
         finished = "done";
         break;
       }
@@ -425,7 +437,7 @@ export class Catchup {
         fetched,
         cursor,
       ]);
-      await markChannelSeenUpTo(gap.channel_id, gap.until_id || newest);
+      if (!forumStarter) await markChannelSeenUpTo(gap.channel_id, until || newest);
       this.stats.gapsDone += 1;
       this.hub?.broadcast("catchup.progress", await this.status().catch(() => null));
       return;
