@@ -35,7 +35,7 @@ export const DEFAULT_TIMINGS = Object.freeze({
   livenessTimeoutMs: 5_000,
   staleFramesMs: 150_000, // heartbeat ACKs arrive every ~41 s; silence this long = a dead socket
   watchdogEveryMs: 30_000,
-  threadBufferMs: 1_500,
+  threadBufferMs: 1_000,
   maxReloadAttempts: 5,
   maxRecreateAttempts: 3,
   unhealthyMaxMs: 90_000, // flapping sockets without READY / RESUMED this long -> reload anyway

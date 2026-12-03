@@ -24,6 +24,7 @@ import {
   markPrivateChannelClosed,
   markPrivateChannelsClosedExcept,
   mergeGuildRoles,
+  needsForumStarter,
   removeRelationship,
   reopenPrivateChannel,
   replaceRelationships,
@@ -348,17 +349,23 @@ export class Ingest extends EventEmitter {
     if (d.parent_id) noteThreadParent(d.id, d.parent_id);
     await upsertChannels([d]);
     forgetName("c", d.id);
+    const starter = d.first_message;
+    const needsStarter = String(starter?.id) !== String(d.id) && d.parent_id
+      && [15, 16].includes((await channelInfo(d.parent_id))?.type);
     if (d.newly_created) {
-      this.catchup?.noteCovered?.([String(d.id)]); // created now: every message of it arrives live
+      this.catchup?.noteCovered?.([String(d.id)]);
+      if (needsStarter) {
+        await this.catchup?.recordGaps([String(d.id)], { reason: "forum_starter" }).catch((error) => ilog.warn("forum starter lookup not queued", { error }));
+      }
     } else {
       // an existing thread Solo is told about now (the account was added to it): what it got before is caught up
       await this.catchup?.recordGaps([String(d.id)], { reason: "thread" }).catch((error) => ilog.warn("thread gaps not recorded", { error }));
     }
     this.emit("thread.create", d);
-    if (d.first_message) {
-      await this._messageCreate({ ...d.first_message, guild_id: d.first_message.guild_id ?? d.guild_id }, "realtime", {
+    if (starter) {
+      await this._messageCreate({ ...starter, guild_id: starter.guild_id ?? d.guild_id }, "realtime", {
         live: true,
-        thread: d,
+        thread: needsStarter ? null : d,
       });
     }
   }
@@ -577,6 +584,16 @@ export class Ingest extends EventEmitter {
       else if (result === "storage") skipped += 1;
     }
     return { stored, skipped };
+  }
+
+  /** A Gateway message or thread deletion may have arrived while a starter lookup was in flight. */
+  ingestForumStarter(message, { guildId }) {
+    const work = this._chain.then(async () => {
+      if (!(await needsForumStarter(message.id))) return { stored: 0, skipped: 0 };
+      return this.ingestBackfill([message], { guildId });
+    });
+    this._chain = work.catch((error) => ilog.error("forum starter ingest failed", { error }));
+    return work;
   }
 
   async accountId() {

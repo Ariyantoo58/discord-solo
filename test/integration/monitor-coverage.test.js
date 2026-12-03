@@ -98,6 +98,49 @@ describe("R1: the catch-up after a disconnect", () => {
   }, 90_000);
 });
 
+describe("new forum post missing its Gateway starter", () => {
+  it("fetches only the starter, sends it to Live, and ignores a late duplicate", async () => {
+    h = await startHarness({ fake, token, appOptions: { bigServerOptions: { timings: NO_BIG } } });
+    await h.connect();
+    const since = Date.now();
+    const { thread, starter } = fake.world.createThread({ parentId: ids.forum, name: "Forum fallback", content: "the actual starter" });
+    fake.world.createMessage({ channelId: thread.id, content: "newer reply already in Discord" });
+    const pushed = [];
+    const broadcast = h.app.hub.broadcast;
+    h.app.hub.broadcast = (type, data) => {
+      if (type === "feed.message" && data.channelId === thread.id) pushed.push(data);
+      return broadcast(type, data);
+    };
+
+    await h.dispatch("THREAD_CREATE", { ...fake.world.serializeThread(thread), newly_created: true });
+    await waitUntil(() => pushed.length > 0, { label: "forum starter published to Live" });
+    expect(pushed).toMatchObject([{ id: starter.id, parentId: ids.forum, source: "backfill", content: "the actual starter" }]);
+    const reads = fake.control.requests({ since }).filter((r) => r.path === `/api/v9/channels/${thread.id}/messages`);
+    expect(reads.map((r) => r.query)).toEqual([{ before: (BigInt(starter.id) + 1n).toString(), limit: "1" }]);
+
+    await h.dispatch("MESSAGE_CREATE", asGateway(fake, starter));
+    expect(pushed).toHaveLength(1);
+    expect((await h.http(`/feed?channelId=${ids.forum}`)).json.filter((m) => m.channelId === thread.id)).toMatchObject([
+      { id: starter.id, content: "the actual starter", source: "backfill" },
+    ]);
+  });
+
+  it("stores an early reply as a reply and finds the actual starter", async () => {
+    h = await startHarness({ fake, token, appOptions: { bigServerOptions: { timings: NO_BIG } } });
+    await h.connect();
+    await h.http("/watch", { method: "PUT", body: { items: [{ channelId: ids.forum, leads: true }] } });
+    const { thread, starter } = fake.world.createThread({ parentId: ids.forum, name: "Actual forum title", content: "actual forum post" });
+    const reply = fake.world.createMessage({ channelId: thread.id, content: "this is a reply" });
+
+    await h.dispatch("THREAD_CREATE", { ...fake.world.serializeThread(thread), newly_created: true, first_message: asGateway(fake, reply) });
+    await h.dispatch("MESSAGE_CREATE", asGateway(fake, reply));
+    await waitUntil(async () => (await countIn(thread.id)) === 2, { label: "forum starter recovered after the early reply" });
+    await waitUntil(async () => (await q("SELECT id FROM lead WHERE message_id = $1", [starter.id])).rowCount, { label: "lead for the real starter" });
+    const { rows } = await q("SELECT message_id::text, thread_title FROM lead WHERE channel_id = $1", [thread.id]);
+    expect(rows).toEqual([{ message_id: starter.id, thread_title: "Actual forum title" }]);
+  });
+});
+
 describe("R1: big servers", () => {
   /** Each case starts from the defaults: the switch on, no opens counted, nothing watched. */
   async function freshBig(timings = FAST_BIG) {
